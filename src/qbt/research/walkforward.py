@@ -123,7 +123,11 @@ def walk_forward(
     for tr_s, tr_e, te_s, te_e in folds_spec:
         sw = run_sweep(base, grid, frames, tr_s, tr_e)
         cfg = base.model_copy(update={"params": {**base.params, **sw.best_params}})
-        oos = evaluate_window(cfg, frames, te_s, te_e)
+        try:
+            oos = evaluate_window(cfg, frames, te_s, te_e)
+        except ValueError:
+            notes.append(f"skipped stub fold {te_s.date()}..{te_e.date()} (too few bars)")
+            continue
         folds.append(
             Fold(
                 tr_s,
@@ -139,13 +143,18 @@ def walk_forward(
             )
         )
         pieces.append(oos.returns)
+    if not folds:
+        raise ValueError("no usable fold")
     oos_ret = pd.concat(pieces).sort_index()
     oos_ret = oos_ret[~oos_ret.index.duplicated(keep="first")]
     equity = (1 + oos_ret).cumprod()
+    # base point one day before the first OOS return so no return is dropped
+    equity = pd.concat([pd.Series([1.0], index=[oos_ret.index[0] - pd.Timedelta(days=1)]), equity])
     curve = pd.DataFrame(
         {"equity": equity, "gross_exposure": 1.0, "traded_notional": 0.0, "costs": 0.0}
     )
     oos_metrics = compute_metrics(curve)
+    oos_metrics["start"] = str(oos_ret.index[0].date())
     oos_metrics.pop("annual_turnover", None)
     oos_metrics.pop("total_costs", None)
     is_mean = float(sum(f.is_sharpe for f in folds) / len(folds))

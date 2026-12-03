@@ -63,6 +63,8 @@ class Bar:
     close: float
     volume: float
     roll: bool = False  # continuous-futures roll day
+    roll_from: float = float("nan")  # old contract's open on a roll day (to close it)
+    lot_size: float = float("nan")  # exchange lot in force that day, if known
 
 
 @dataclass(slots=True, kw_only=True)

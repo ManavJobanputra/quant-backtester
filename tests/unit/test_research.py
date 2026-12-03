@@ -48,10 +48,11 @@ def test_expand_grid() -> None:
 def test_evaluate_window_uses_warmup_history(frames) -> None:  # type: ignore[no-untyped-def]
     w = evaluate_window(base(), frames, "2019-06-03", "2020-06-01")
     assert w.metrics["start"] == "2019-06-03" and w.metrics["end"] <= "2020-06-01"
+    assert w.returns.index[0] == pd.Timestamp("2019-06-03")  # first window day counted
     assert w.result.equity_curve.index[0] < pd.Timestamp("2019-06-03")
     # the strategy is already able to trade on the first window day
     assert w.result.metrics["n_fills"] > 0
-    assert len(w.returns) == w.metrics["bars"] - 1
+    assert len(w.returns) == w.metrics["bars"]  # one return per window bar
     with pytest.raises(ValueError):
         evaluate_window(base(), frames, "2030-01-01", "2030-02-01")
 
@@ -89,8 +90,9 @@ def test_walk_forward_stitches_oos(frames) -> None:  # type: ignore[no-untyped-d
     wf = walk_forward(base(), {"fast": [5, 10], "slow": [30]}, frames, train_years=1, test_years=1)
     s = wf.summary()
     assert len(wf.folds) == 3 and wf.total_trials == 6  # 2019, 2020, part of 2021
-    # first OOS *return* is on the session after the first test day
-    assert s["oos_start"] > str(wf.folds[0].test_start.date())
+    # no OOS return is dropped: the first one is on the first test day
+    assert s["oos_start"] == str(wf.folds[0].test_start.date())
+    assert len(wf.oos_returns) == sum(f.oos_metrics["bars"] for f in wf.folds)
     assert wf.oos_returns.index.is_monotonic_increasing
     for f in wf.folds:
         assert f.train_end < f.test_start
@@ -126,3 +128,20 @@ def test_participation_stats_real_sample() -> None:
     assert st["capacity_at_target"] == pytest.approx(1e6 * 0.01 / (1000 / vol))
     empty = participation_stats(fills.iloc[:0], frames, 1e6)
     assert empty["n_fills"] == 0 and np.isnan(empty["median_participation"])
+
+
+def test_walk_forward_handles_tiny_final_fold() -> None:
+    # 264 business days from 2020-01-01 end on 2021-01-04: the 2021 test fold has 2 bars
+    frames = synthetic_frames(symbols=["SYNTHETIC_A"], n=264, start="2020-01-01")
+    wf = walk_forward(
+        base(params={"fast": 5, "slow": 20}), {"fast": [5]}, frames, train_years=1, test_years=1
+    )
+    assert len(wf.folds) == 1 and wf.folds[0].oos_metrics["bars"] == 2
+    assert len(wf.oos_returns) == 2
+
+
+def test_cost_sensitivity_on_window(frames) -> None:  # type: ignore[no-untyped-def]
+    rows = cost_sensitivity(
+        base(), frames, slippage_bps=(0,), cost_scales=(1.0,), window=("2019-01-02", "2019-12-31")
+    )
+    assert len(rows) == 3 and all(r["sharpe"] is not None for r in rows)

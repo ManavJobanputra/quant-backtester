@@ -18,6 +18,19 @@ import pandas as pd
 from qbt.events import Bar
 
 PRICE_FIELDS = ("open", "high", "low", "close", "volume")
+#: Optional columns used for *execution* (not needed by strategies). When present
+#: (continuous futures), bars handed to the broker carry the traded (unadjusted)
+#: prices while the strategy's view keeps the adjusted signal prices.
+EXEC_FIELDS = (
+    "roll",
+    "open_unadj",
+    "high_unadj",
+    "low_unadj",
+    "close_unadj",
+    "roll_from_open",
+    "lot_size",
+)
+DEFAULT_FIELDS = (*PRICE_FIELDS, *EXEC_FIELDS)
 
 
 class LookAheadError(RuntimeError):
@@ -26,7 +39,7 @@ class LookAheadError(RuntimeError):
 
 def align_panel(
     frames: Mapping[str, pd.DataFrame],
-    fields: Sequence[str] = (*PRICE_FIELDS, "roll"),
+    fields: Sequence[str] = DEFAULT_FIELDS,
     calendar: pd.DatetimeIndex | None = None,
 ) -> tuple[pd.DatetimeIndex, tuple[str, ...], dict[str, np.ndarray]]:
     """Align per-symbol frames onto one (T, N) grid; missing bars are NaN."""
@@ -145,11 +158,13 @@ class DataHandler:
         self,
         frames: Mapping[str, pd.DataFrame],
         *,
-        fields: Sequence[str] = (*PRICE_FIELDS, "roll"),
+        fields: Sequence[str] = DEFAULT_FIELDS,
         calendar: pd.DatetimeIndex | None = None,
     ) -> None:
         if not frames:
             raise ValueError("no data")
+        present = set().union(*(df.columns for df in frames.values()))
+        fields = tuple(f for f in fields if f in PRICE_FIELDS or f == "roll" or f in present)
         self.index, self.symbols, self._arrays = align_panel(frames, fields, calendar)
         self.fields = tuple(fields)
         self.view = DataView(self.index, self.symbols, self.fields)
@@ -165,15 +180,24 @@ class DataHandler:
             c = a["close"][i, j]
             if not np.isfinite(c):
                 continue
+            ohlc = []
+            for f in ("open", "high", "low", "close"):
+                v = float(a[f][i, j])
+                if f"{f}_unadj" in a:  # tradable price (continuous futures)
+                    u = float(a[f"{f}_unadj"][i, j])
+                    v = u if np.isfinite(u) else v
+                ohlc.append(v)
             out[s] = Bar(
                 symbol=s,
                 timestamp=ts,
-                open=float(a["open"][i, j]),
-                high=float(a["high"][i, j]),
-                low=float(a["low"][i, j]),
-                close=float(c),
+                open=ohlc[0],
+                high=ohlc[1],
+                low=ohlc[2],
+                close=ohlc[3],
                 volume=float(np.nan_to_num(a["volume"][i, j])),
                 roll=bool(np.nan_to_num(a["roll"][i, j])) if "roll" in a else False,
+                roll_from=float(a["roll_from_open"][i, j]) if "roll_from_open" in a else np.nan,
+                lot_size=float(a["lot_size"][i, j]) if "lot_size" in a else np.nan,
             )
         return out
 

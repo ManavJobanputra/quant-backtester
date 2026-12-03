@@ -169,3 +169,29 @@ def test_alpha_pool_correlation_and_marginal_contribution() -> None:
     empty = AlphaPool()
     assert empty.frame().empty
     assert "marginal_sharpe" not in empty.evaluate("x", a)
+
+
+def test_expected_max_sharpe_matches_monte_carlo() -> None:
+    """E[max of N iid N(0, V)] from the closed form vs simulation (within 3%)."""
+    rng = np.random.default_rng(42)
+    for n, var in [(10, 0.01), (100, 0.0004), (1000, 0.0025)]:
+        sims = rng.normal(0, math.sqrt(var), size=(20_000, n)).max(axis=1).mean()
+        assert expected_max_sharpe(n, var) == pytest.approx(sims, rel=0.03)
+
+
+def test_psr_is_calibrated_under_the_null() -> None:
+    """With true Sharpe 0 and iid normal returns, PSR(SR>0) ~ Uniform(0,1):
+    P(PSR > 0.95) should be ~5%."""
+    rng = np.random.default_rng(7)
+    psrs = np.array([probabilistic_sharpe_ratio(rng.normal(0, 0.01, 500)) for _ in range(3000)])
+    assert np.mean(psrs > 0.95) == pytest.approx(0.05, abs=0.015)
+    assert np.mean(psrs < 0.5) == pytest.approx(0.5, abs=0.04)
+
+
+def test_psr_reference_value() -> None:
+    """Hand-computed PSR for a symmetric two-point series (skew 0, kurtosis 1)."""
+    r = np.array([0.02, -0.01] * 50)  # n=100, mean 0.005, std(ddof=1) ~0.015076
+    sr = r.mean() / r.std(ddof=1)
+    se = math.sqrt((1 - 0 * sr + (1 - 1) / 4 * sr**2) / 99)
+    expected = 0.5 * (1 + math.erf(sr / se / math.sqrt(2)))
+    assert probabilistic_sharpe_ratio(r) == pytest.approx(expected, rel=1e-9)

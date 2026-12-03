@@ -161,6 +161,6 @@ def test_instrument_inference() -> None:
     assert instrument_for("RELIANCE.NS").asset_class is AssetClass.EQUITY
     assert instrument_for("^NSEI").asset_class is AssetClass.INDEX
     nf = instrument_for("NIFTY_FUT")
-    assert nf.shortable and nf.uses_margin and nf.lot_size == 75
+    assert nf.shortable and nf.uses_margin and nf.lot_size == 65
     custom = Instrument("Z", AssetClass.EQUITY, lot_size=10)
     assert instrument_for("Z", {"Z": custom}).lot_size == 10

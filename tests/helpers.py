@@ -58,8 +58,10 @@ def make_bar(
     c: float = 100,
     v: float = 1e6,
     roll: bool = False,
+    roll_from: float = float("nan"),
+    lot_size: float = float("nan"),
 ) -> Bar:
-    return Bar(symbol, pd.Timestamp(ts), o, h, lo, c, v, roll)
+    return Bar(symbol, pd.Timestamp(ts), o, h, lo, c, v, roll, roll_from, lot_size)
 
 
 def fill(

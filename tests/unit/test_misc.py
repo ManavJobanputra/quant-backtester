@@ -123,3 +123,18 @@ def test_repository_errors(tmp_path: Path) -> None:
         repo.set_status("missing", "running")
     assert repo.delete_run("missing") is False
     assert len(repo.table_names()) == 7
+    with pytest.raises(ValueError):
+        SQLiteRepository(":memory:")
+
+
+def test_interrupted_runs_marked_failed_on_service_start(tmp_path: Path) -> None:
+    from qbt.api.service import BacktestService, Settings
+
+    repo = SQLiteRepository(tmp_path / "r.db")
+    repo.create_run("stuck", BacktestConfig(strategy="buy_and_hold", symbols=["X"]))
+    repo.set_status("stuck", "running")
+    svc = BacktestService(Settings(db_path=tmp_path / "r.db", data_dir=tmp_path))
+    run = svc.status("stuck")
+    assert run["status"] == "failed" and "interrupted" in run["error"]
+    svc.delete("stuck")
+    svc.shutdown()

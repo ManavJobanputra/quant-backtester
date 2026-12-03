@@ -57,10 +57,22 @@ def evaluate_window(
     first = calendar[max(0, pos - warmup_bars)]
     cfg = config.model_copy(update={"start": None, "end": None})
     res = run_backtest(cfg, frames=_slice_frames(frames, first, end))
-    curve = res.equity_curve.loc[start:end]
-    if len(curve) < 2:
-        raise ValueError(f"window {start.date()}..{end.date()} has < 2 bars")
+    full = res.equity_curve
+    first_in = int(full.index.searchsorted(start))
+    last_in = int(full.index.searchsorted(end, side="right"))
+    if last_in - first_in < 1 or (first_in == 0 and last_in < 2):
+        raise ValueError(f"window {start.date()}..{end.date()} has too few bars")
+    # include the close *before* the window as the base so the first in-window
+    # return (base close -> first window close) is counted
+    base = max(first_in - 1, 0)
+    curve = full.iloc[base:last_in].copy()
+    if base < first_in:  # the base row's trading belongs to the previous window
+        first_ts = curve.index[0]
+        curve.loc[first_ts, ["traded_notional", "costs"]] = 0.0
     metrics = compute_metrics(curve)
+    metrics["start"] = str(full.index[first_in].date())
+    metrics["bars"] = last_in - first_in
     in_window = res.trades[res.trades["exit_time"] >= start] if len(res.trades) else res.trades
     metrics["n_trades"] = len(in_window)
-    return WindowResult(start, end, metrics, curve["equity"].pct_change().dropna(), res)
+    returns = curve["equity"].pct_change().dropna()
+    return WindowResult(start, end, metrics, returns, res)

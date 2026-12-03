@@ -33,14 +33,16 @@ class Instrument:
         return self.margin_rate < 1.0
 
 
-# Lot sizes change over time (NIFTY: 75 -> 50 -> 25 -> 75 -> 65 ...). The engine
-# uses one static lot size per run; see docs/LIMITATIONS.md. Values below are the
-# lot sizes observed in the NSE UDiFF bhavcopy of 2025-11-27 (NewBrdLotQty).
+# Lot sizes change over time (observed in the fetched UDiFF bhavcopies: NIFTY 25 ->
+# 75 -> 65, BANKNIFTY 15 -> 30/35 -> 30). Orders are rounded to one static lot per
+# instrument - the lot in force on the last fetched day (2026-11-30). Volume-based
+# participation caps use the lot in force on each day when the data has it.
+# See docs/LIMITATIONS.md.
 FUTURE_SPECS: dict[str, Instrument] = {
     "NIFTY_FUT": Instrument(
         "NIFTY_FUT",
         AssetClass.INDEX_FUTURE,
-        lot_size=75,
+        lot_size=65,
         shortable=True,
         margin_rate=0.12,
         cost_segment="index_futures",
@@ -65,5 +67,5 @@ def instrument_for(symbol: str, overrides: dict[str, Instrument] | None = None) 
     if symbol in FUTURE_SPECS:
         return FUTURE_SPECS[symbol]
     if symbol.startswith("^"):
-        return Instrument(symbol, AssetClass.INDEX)
+        return Instrument(symbol, AssetClass.INDEX, cost_segment="equity_etf")
     return Instrument(symbol, AssetClass.EQUITY)

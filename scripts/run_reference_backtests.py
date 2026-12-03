@@ -47,9 +47,13 @@ from qbt.runner import BacktestResult, run_backtest
 
 log = logging.getLogger("reference")
 
+# Data starts at *_START; every strategy and benchmark is scored from *_LIVE on, after
+# the longest warm-up (300 bars) so no row compares a flat warm-up with an invested one.
 EQ_START, EQ_END = "2015-01-01", "2026-11-30"
+EQ_LIVE = "2016-04-01"
 EQ_IS_END, EQ_OOS_START = "2021-12-31", "2022-01-01"
 FUT_START, FUT_END = "2019-01-01", "2026-11-30"
+FUT_LIVE = "2020-04-01"
 FUT_IS_END, FUT_OOS_START = "2022-12-31", "2023-01-01"
 CAPITAL = 10_000_000.0  # Rs 1 crore
 
@@ -62,29 +66,29 @@ STRATEGIES: list[dict[str, Any]] = [
             "params": {"fast": 50, "slow": 200},
             "symbols": ["NIFTY50"],
         },
-        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START),
+        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
         "sweep": {"fast": [20, 50, 100], "slow": [100, 200, 300]},
     },
     {
         "key": "xs_momentum_nifty50",
         "universe": "NIFTY50 (current constituents)",
         "config": {"strategy": "xs_momentum", "symbols": ["NIFTY50"]},
-        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START),
+        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
         "sweep": {"lookback": [63, 126, 252], "skip": [0, 21], "rebalance_every": [21, 63]},
     },
     {
         "key": "zscore_reversion_nifty50",
         "universe": "NIFTY50 (current constituents)",
         "config": {"strategy": "zscore_reversion", "symbols": ["NIFTY50"]},
-        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START),
+        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
         "sweep": {"lookback": [10, 20, 40], "entry_z": [1.5, 2.0, 2.5]},
     },
     {
         "key": "index_futures_trend",
         "universe": "NIFTY_FUT + BANKNIFTY_FUT (continuous, NSE bhavcopy)",
         "config": {"strategy": "index_futures_trend", "symbols": ["NIFTY_FUT", "BANKNIFTY_FUT"]},
-        "period": (FUT_START, FUT_END, FUT_IS_END, FUT_OOS_START),
-        "sweep": {"fast": [10, 20, 50], "slow": [50, 100, 200]},
+        "period": (FUT_START, FUT_END, FUT_IS_END, FUT_OOS_START, FUT_LIVE),
+        "sweep": {"fast": [10, 20, 30], "slow": [50, 75, 100]},
         "futures": True,
     },
 ]
@@ -93,13 +97,13 @@ BENCHMARKS: list[dict[str, Any]] = [
         "key": "equal_weight_nifty50",
         "universe": "NIFTY50 (current constituents), monthly rebalanced",
         "config": {"strategy": "equal_weight", "symbols": ["NIFTY50"]},
-        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START),
+        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
     },
     {
         "key": "buy_and_hold_nifty_index",
         "universe": "^NSEI (price index, no dividends)",
         "config": {"strategy": "buy_and_hold", "symbols": ["^NSEI"]},
-        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START),
+        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
     },
     {
         "key": "buy_and_hold_nifty_futures",
@@ -110,7 +114,7 @@ BENCHMARKS: list[dict[str, Any]] = [
             "sizer": "signed_equal",
             "sizer_params": {"gross": 1.0},
         },
-        "period": (FUT_START, FUT_END, FUT_IS_END, FUT_OOS_START),
+        "period": (FUT_START, FUT_END, FUT_IS_END, FUT_OOS_START, FUT_LIVE),
         "futures": True,
     },
 ]
@@ -230,58 +234,64 @@ def data_summary(
 
 
 def run_one(spec: dict[str, Any], store: LocalStore, *, research: bool) -> dict[str, Any]:
-    start, end, is_end, oos_start = spec["period"]
+    start, end, is_end, oos_start, live = spec["period"]
     cfg = BacktestConfig(
         **spec["config"], start=start, end=end, initial_capital=CAPITAL, label=spec["key"]
     )
     frames = store.load_many(resolve_symbols(cfg.symbols), start, end)
     t0 = time.perf_counter()
-    full = run_backtest(cfg, frames=frames)
+    win = evaluate_window(cfg, frames, live, end)
+    full = win.result
     log.info("full run", extra={"key": spec["key"], "s": round(time.perf_counter() - t0, 2)})
-    r = full.returns.to_numpy()
+    r = win.returns.to_numpy()
+    fills = full.fills
+    in_win = fills[fills["timestamp"] >= pd.Timestamp(live)] if len(fills) else fills
     out: dict[str, Any] = {
         "key": spec["key"],
         "strategy": cfg.strategy,
         "universe": spec["universe"],
         "n_instruments": len(full.symbols),
         "config": cfg.model_dump(mode="json"),
-        "full": pick(full.metrics),
+        "data_window": [start, end],
+        "full": pick(win.metrics),
         "full_psr": probabilistic_sharpe_ratio(r),
         "full_sharpe_ci95": list(bootstrap_sharpe_ci(r, n_boot=1000, seed=cfg.seed)),
         "result_hash": full.result_hash,
         "data_hash": full.data_hash,
         "engine_runtime_s": full.engine_runtime_s,
         "costs_breakdown": {
-            k: float(full.fills[k].sum()) if len(full.fills) else 0.0
+            k: float(in_win[k].sum()) if len(in_win) else 0.0
             for k in ("brokerage", "stt", "exchange", "sebi", "stamp", "gst")
         },
-        "roll_fills": int(full.fills["is_roll"].sum()) if len(full.fills) else 0,
+        "roll_fills": int(in_win["is_roll"].sum()) if len(in_win) else 0,
     }
-    nocost = run_backtest(
+    nocost = evaluate_window(
         cfg.model_copy(
             update={"costs": CostConfig(enabled=False), "slippage": SlippageConfig(model="none")}
         ),
-        frames=frames,
+        frames,
+        live,
+        end,
     )
     out["frictionless"] = pick(nocost.metrics)
-    is_w = evaluate_window(cfg, frames, start, is_end)
+    is_w = evaluate_window(cfg, frames, live, is_end)
     oos_w = evaluate_window(cfg, frames, oos_start, end)
-    out["in_sample"] = {"window": [start, is_end], **pick(is_w.metrics)}
+    out["in_sample"] = {"window": [live, is_end], **pick(is_w.metrics)}
     out["out_of_sample"] = {"window": [oos_start, end], **pick(oos_w.metrics)}
-    out["capacity"] = participation_stats(full.fills, frames, CAPITAL)
-    out["_returns"] = full.returns
+    out["capacity"] = participation_stats(in_win, frames, CAPITAL)
+    out["_returns"] = win.returns
     if research and "sweep" in spec:
-        sw = run_sweep(cfg, spec["sweep"], frames, start, is_end, seed=cfg.seed)
+        sw = run_sweep(cfg, spec["sweep"], frames, live, is_end, seed=cfg.seed)
         best_cfg = cfg.model_copy(update={"params": {**cfg.params, **sw.best_params}})
         best_oos = evaluate_window(best_cfg, frames, oos_start, end)
         out["sweep"] = {
             "grid": spec["sweep"],
-            "selection_window": [start, is_end],
+            "selection_window": [live, is_end],
             **sw.summary(),
             "trials": sw.trials.drop(columns=["error"]).to_dict("records"),
             "best_params_oos": {"window": [oos_start, end], **pick(best_oos.metrics)},
         }
-        out["cost_sensitivity"] = cost_sensitivity(cfg, frames)
+        out["cost_sensitivity"] = cost_sensitivity(cfg, frames, window=(live, end))
     return out
 
 
@@ -375,11 +385,11 @@ def main(argv: list[str] | None = None) -> int:
         },
         "splits": {
             "equities": {
-                "in_sample": [EQ_START, EQ_IS_END],
+                "in_sample": [EQ_LIVE, EQ_IS_END],
                 "out_of_sample": [EQ_OOS_START, EQ_END],
             },
             "futures": {
-                "in_sample": [FUT_START, FUT_IS_END],
+                "in_sample": [FUT_LIVE, FUT_IS_END],
                 "out_of_sample": [FUT_OOS_START, FUT_END],
             },
         },

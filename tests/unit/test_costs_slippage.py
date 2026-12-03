@@ -77,7 +77,9 @@ def test_scale_and_zero_and_dates_before_first_schedule() -> None:
     assert M.cost("equity_delivery", Side.BUY, 0, D_2025).total == 0
     early = M.rates_at("index_futures", pd.Timestamp("1990-01-01"))
     assert early.effective_from == pd.Timestamp("2000-01-01")
-    assert set(M.segments) == {"equity_delivery", "index_futures"}
+    assert set(M.segments) == {"equity_delivery", "equity_etf", "index_futures"}
+    etf = M.cost("equity_etf", Side.SELL, 100_000, D_2025)
+    assert etf.stt == pytest.approx(1.0) and etf.stamp == 0
 
 
 def test_cost_breakdown_add() -> None:

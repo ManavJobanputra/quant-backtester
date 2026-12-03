@@ -85,22 +85,53 @@ def contracts_fixture() -> pd.DataFrame:
     )
 
 
-def test_build_continuous_rolls_before_expiry_and_ratio_adjusts() -> None:
-    cont = build_continuous(contracts_fixture(), "NIFTY", roll_days_before_expiry=2)
+def test_build_continuous_rolls_before_expiry_and_forward_adjusts() -> None:
+    cont = build_continuous(contracts_fixture(), "NIFTY")  # default: roll at < 3 weekdays left
     roll_days = cont.index[cont["roll"] == 1]
-    # 2021-01-27 (Wed) has 1 weekday left to 28th (<2) -> roll on the 27th
-    assert list(roll_days) == [pd.Timestamp("2021-01-27")]
-    assert (cont.loc[:"2021-01-26", "expiry"] == pd.Timestamp("2021-01-28")).all()
-    assert (cont.loc["2021-01-27":, "expiry"] == pd.Timestamp("2021-02-25")).all()
-    # adjusted close before roll = old close * new/old at the day before the roll
-    k = (110 + 6) / (100 + 6)  # 2021-01-26 is 6 days after 2021-01-20
-    assert cont.loc["2021-01-20", "close"] == pytest.approx(100 * k)
-    # returns of the held contract preserved
+    # 2021-01-26 (Tue) has 2 weekdays left to the 28th (< 3) -> roll two weekdays before expiry
+    assert list(roll_days) == [pd.Timestamp("2021-01-26")]
+    assert (cont.loc[:"2021-01-25", "expiry"] == pd.Timestamp("2021-01-28")).all()
+    assert (cont.loc["2021-01-26":, "expiry"] == pd.Timestamp("2021-02-25")).all()
+    # execution prices are the traded prices of the active contract
+    assert cont.loc["2021-01-25", "close_unadj"] == 105.0  # Jan contract, 5 days after the 20th
+    assert cont.loc["2021-01-26", "close_unadj"] == 116.0  # Feb contract
+    # on the roll day the old contract's open is kept so the position can be closed there
+    assert cont.loc["2021-01-26", "roll_from_open"] == 106.0
+    assert np.isnan(cont.loc["2021-01-25", "roll_from_open"])
+    # forward adjustment: levels before the roll are traded prices (no future information)
+    assert cont.loc["2021-01-20", "close"] == 100.0
+    k = 105.0 / 115.0  # old/new closes on 2021-01-25, known at that close
+    assert cont.loc["2021-01-26", "close"] == pytest.approx(116 * k)
+    # returns of the held contract are preserved across the roll
     r_adj = cont.loc["2021-01-26", "close"] / cont.loc["2021-01-25", "close"]
-    assert r_adj == pytest.approx(106 / 105)
-    assert cont.loc["2021-02-05", "close"] == cont.loc["2021-02-05", "close_unadj"]
+    assert r_adj == pytest.approx(116 / 115)
+    assert cont.loc["2021-02-05", "adj_factor"] == pytest.approx(k)
+    # a tighter roll rule rolls one day later
+    late = build_continuous(contracts_fixture(), "NIFTY", roll_days_before_expiry=2)
+    assert list(late.index[late["roll"] == 1]) == [pd.Timestamp("2021-01-27")]
     with pytest.raises(ValueError):
         build_continuous(contracts_fixture(), "BANKNIFTY")
+
+
+def test_continuous_prefix_is_independent_of_future_contract_data() -> None:
+    """Changing prices after a cutoff (incl. the next roll's ratio) must not change the past."""
+    base = contracts_fixture()
+    cut = pd.Timestamp("2021-01-22")
+    bumped = base.copy()
+    later = bumped["trade_date"] > cut
+    bumped.loc[later, ["open", "high", "low", "close"]] *= 1.37
+    a = build_continuous(base, "NIFTY").loc[:cut]
+    b = build_continuous(bumped, "NIFTY").loc[:cut]
+    pd.testing.assert_frame_equal(a, b)
+
+
+def test_roll_from_open_falls_back_to_last_close_when_old_contract_missing() -> None:
+    c = contracts_fixture()
+    drop = (c["trade_date"] == pd.Timestamp("2021-01-26")) & (
+        c["expiry"] == pd.Timestamp("2021-01-28")
+    )
+    cont = build_continuous(c[~drop], "NIFTY")
+    assert cont.loc["2021-01-26", "roll_from_open"] == 105.0  # Jan close on the 25th
 
 
 def test_retry_backoff_then_success_and_failure() -> None:
@@ -199,3 +230,15 @@ def test_bhavcopy_errors_reported_via_callback(tmp_path: Path) -> None:
     assert out.empty and list(out.columns) == FO_COLUMNS and date(2025, 1, 2) in errs
     with pytest.raises(ConnectionError):
         src.fetch_range([date(2025, 1, 3)])
+
+
+def test_expiry_revision_is_not_a_roll() -> None:
+    """NSE revised BANKNIFTY's 2024-03-28 expiry to 2024-03-27: same contract, no roll."""
+    c = contracts_fixture()
+    late = c["trade_date"] >= pd.Timestamp("2021-01-22")
+    jan = c["expiry"] == pd.Timestamp("2021-01-28")
+    c.loc[late & jan, "expiry"] = pd.Timestamp("2021-01-27")  # revised from the 22nd
+    cont = build_continuous(c, "NIFTY")
+    assert cont.loc["2021-01-22", "roll"] == 0
+    assert cont.loc["2021-01-22", "close"] == cont.loc["2021-01-22", "close_unadj"]  # no factor
+    assert int(cont["roll"].sum()) == 1  # only the genuine Jan -> Feb roll

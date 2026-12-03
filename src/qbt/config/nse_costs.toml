@@ -86,6 +86,28 @@ exchange_txn_rate = 0.0000173
 stamp_rate = 0.00002
 stamp_side = "buy"
 
-# Index cash (e.g. ^NSEI) is not directly tradable; it is modelled with the
-# equity-delivery schedule only so that index buy-and-hold benchmarks pay a
-# realistic, ETF-like cost. See docs/DECISIONS.md.
+# Index cash (e.g. ^NSEI) is not directly tradable. Index instruments are costed
+# like an equity ETF bought on the exchange (the realistic way to hold the index):
+# STT on equity-oriented fund units is 0.001% on the sell side only. Stamp duty and
+# exchange charges are approximated with the equity-delivery values (UNVERIFIED for
+# ETFs specifically). Used only by index buy-and-hold benchmarks.
+
+[[equity_etf]]
+effective_from = "2000-01-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001                # 0.001% sell side
+stt_side = "sell"
+exchange_txn_rate = 0.0000322
+stamp_rate = 0.00015
+stamp_side = "buy"
+
+[[equity_etf]]
+effective_from = "2024-10-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001
+stt_side = "sell"
+exchange_txn_rate = 0.0000297
+stamp_rate = 0.00015
+stamp_side = "buy"

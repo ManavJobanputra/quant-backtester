@@ -13,7 +13,7 @@ holds at all times and is checked by property-based tests.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 from qbt.events import FillEvent
@@ -52,10 +52,11 @@ class Portfolio:
     def equity(self) -> float:
         return self._cash + self.market_value()
 
-    def margin_used(self, exclude: str | None = None) -> float:
+    def margin_used(self, exclude: str | Collection[str] | None = None) -> float:
+        skip = {exclude} if isinstance(exclude, str) else set(exclude or ())
         used = 0.0
         for sym, pos in self.positions.items():
-            if sym == exclude or pos.quantity == 0:
+            if sym in skip or pos.quantity == 0:
                 continue
             inst = self.instrument(sym)
             if inst.uses_margin:

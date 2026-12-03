@@ -18,7 +18,7 @@ STOP sell   open <= S                                     open
 ==========  ============================================  =========================
 
 Market and stop fills pay slippage; limit fills execute at the reference price.
-A fill is capped by ``max_participation`` of bar volume, by available cash for
+A fill is capped by ``max_participation`` of the *previous* bar's volume, by available cash for
 cash-funded buys, by available margin for futures, and by the held quantity for
 sells of non-shortable instruments. Capped remainders stay open (GTC) or are
 cancelled at the end of the bar (DAY).
@@ -27,7 +27,7 @@ cancelled at the end of the bar (DAY).
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -48,7 +48,7 @@ class AccountView(Protocol):
 
     def equity(self) -> float: ...
 
-    def margin_used(self, exclude: str | None = None) -> float: ...
+    def margin_used(self, exclude: str | Collection[str] | None = None) -> float: ...
 
 
 @dataclass(slots=True)
@@ -75,6 +75,7 @@ class SimulatedBroker:
     max_participation: float | None = 0.1
     cash_buffer: float = 0.002  # headroom for costs when sizing cash-funded buys
     _resting: dict[int, _Resting] = field(default_factory=dict)
+    _prev_volume: dict[str, float] = field(default_factory=dict)
     _next_fill_id: int = 1
 
     def __post_init__(self) -> None:
@@ -118,7 +119,23 @@ class SimulatedBroker:
         self._next_fill_id += 1
         return fid
 
+    def _volume_units(self, bar: Bar, inst: Instrument) -> float:
+        if not inst.volume_in_lots:
+            return bar.volume
+        lot = bar.lot_size if math.isfinite(bar.lot_size) and bar.lot_size > 0 else inst.lot_size
+        return bar.volume * lot
+
+    def _margin_of(self, symbol: str, qty: float, price: float) -> float:
+        inst = self.instrument(symbol)
+        return abs(qty) * price * inst.multiplier * inst.margin_rate if inst.uses_margin else 0.0
+
     def on_bar(self, ts: pd.Timestamp, bars: Mapping[str, Bar], bar_index: int) -> list[FillEvent]:
+        """Match resting orders against bar ``bar_index``.
+
+        The participation cap and volume-dependent slippage use the **previous** bar's
+        volume: the day's own volume is not known at its open. An order in a symbol
+        with no previous bar waits (it is not considered "tried").
+        """
         eligible = [
             (self.orders.get(r.order_id), r)
             for r in self._resting.values()
@@ -128,11 +145,15 @@ class SimulatedBroker:
         eligible.sort(key=lambda x: (x[0].side is Side.BUY, x[0].order_id))
         cash = self.account.cash
         pos_delta: dict[str, float] = {}
+        touched_px: dict[str, float] = {}  # margin symbols filled this bar -> fill price
         fills: list[FillEvent] = []
         for order, rest in eligible:
             bar = bars.get(order.symbol)
             if bar is None:  # no trading in this symbol today (halt / not listed)
                 continue
+            prev_units = self._prev_volume.get(order.symbol)
+            if self.max_participation is not None and prev_units is None:
+                continue  # no volume information yet: wait for a bar with history
             rest.tried = True
             ref = self.reference_price(order, bar)
             if ref is None:
@@ -140,7 +161,7 @@ class SimulatedBroker:
             inst = self.instrument(order.symbol)
             lot = inst.lot_size
             qty = order.remaining
-            vol_units = bar.volume * (lot if inst.volume_in_lots else 1)
+            vol_units = prev_units if prev_units is not None else 0.0
             if self.max_participation is not None:
                 qty = min(qty, _floor_lot(self.max_participation * vol_units, lot))
             held = self.account.position_qty(order.symbol) + pos_delta.get(order.symbol, 0.0)
@@ -157,7 +178,14 @@ class SimulatedBroker:
                 s = order.side.sign
                 new_pos = held + s * qty
                 if abs(new_pos) > abs(held):  # exposure-increasing: check margin
-                    used = self.account.margin_used(exclude=order.symbol)
+                    others = {k for k in touched_px if k != order.symbol}
+                    used = self.account.margin_used(exclude={order.symbol, *others})
+                    used += sum(
+                        self._margin_of(
+                            k, self.account.position_qty(k) + pos_delta[k], touched_px[k]
+                        )
+                        for k in others
+                    )
                     room = max(self.account.equity() - used, 0.0)
                     max_abs = _floor_lot(room / (unit_value * inst.margin_rate), lot)
                     limit = max(max_abs, abs(held))  # never force a reduction
@@ -170,6 +198,8 @@ class SimulatedBroker:
             costs = self.cost_model.cost(inst.cost_segment, order.side, notional, ts)
             cash -= order.side.sign * notional + costs.total
             pos_delta[order.symbol] = pos_delta.get(order.symbol, 0.0) + order.side.sign * qty
+            if inst.uses_margin:
+                touched_px[order.symbol] = price
             fills.append(
                 FillEvent(
                     timestamp=ts,
@@ -184,18 +214,56 @@ class SimulatedBroker:
                     multiplier=inst.multiplier,
                 )
             )
+        for sym, bar in bars.items():
+            self._prev_volume[sym] = self._volume_units(bar, self.instrument(sym))
         return fills
+
+    def _roll_leg(
+        self, ts: pd.Timestamp, sym: str, side: Side, qty: float, *, ref: float, vol_units: float
+    ) -> FillEvent:
+        inst = self.instrument(sym)
+        price = self.slippage.adjust(side, ref, qty, vol_units)
+        costs = self.cost_model.cost(inst.cost_segment, side, qty * price * inst.multiplier, ts)
+        return FillEvent(
+            timestamp=ts,
+            fill_id=self._fill_id(),
+            order_id=None,
+            symbol=sym,
+            side=side,
+            quantity=qty,
+            price=price,
+            reference_price=ref,
+            costs=costs,
+            multiplier=inst.multiplier,
+            is_roll=True,
+        )
 
     def roll_fills(
         self, ts: pd.Timestamp, bars: Mapping[str, Bar], positions: Mapping[str, float]
     ) -> list[FillEvent]:
-        """Cost-only fills charging a close + re-open of futures held over a roll."""
+        """Roll futures held into the new front contract at the roll day's open.
+
+        Two real trades per held position: close the old contract at its open
+        (``bar.roll_from``) and re-open the same quantity in the new contract at the
+        bar's open, each with slippage and costs. If the old contract's price is
+        unknown, a cost-only fill charging both legs at the new open is used instead.
+        """
         out: list[FillEvent] = []
         for sym, bar in sorted(bars.items()):
             qty = positions.get(sym, 0.0)
             if not bar.roll or qty == 0:
                 continue
             inst = self.instrument(sym)
+            vol = self._prev_volume.get(sym, 0.0)
+            close_side, open_side = (Side.SELL, Side.BUY) if qty > 0 else (Side.BUY, Side.SELL)
+            if math.isfinite(bar.roll_from) and bar.roll_from > 0:
+                out.append(
+                    self._roll_leg(ts, sym, close_side, abs(qty), ref=bar.roll_from, vol_units=vol)
+                )
+                out.append(
+                    self._roll_leg(ts, sym, open_side, abs(qty), ref=bar.open, vol_units=vol)
+                )
+                continue
             notional = abs(qty) * bar.open * inst.multiplier
             costs: CostBreakdown = self.cost_model.cost(
                 inst.cost_segment, Side.SELL, notional, ts
@@ -206,7 +274,7 @@ class SimulatedBroker:
                     fill_id=self._fill_id(),
                     order_id=None,
                     symbol=sym,
-                    side=Side.SELL if qty > 0 else Side.BUY,
+                    side=close_side,
                     quantity=0.0,
                     price=bar.open,
                     reference_price=bar.open,

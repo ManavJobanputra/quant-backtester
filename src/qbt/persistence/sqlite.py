@@ -117,8 +117,9 @@ class RunNotFound(KeyError):  # noqa: N818 - mirrors HTTP 404 semantics
 class SQLiteRepository:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
-        if self.path != ":memory:":
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        if self.path == ":memory:":
+            raise ValueError("in-memory SQLite is not supported (one connection per operation)")
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         with self._conn() as c:
             c.executescript(SCHEMA)
@@ -129,8 +130,7 @@ class SQLiteRepository:
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        if self.path != ":memory:":
-            conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA journal_mode = WAL")
         try:
             with self._lock, conn:
                 yield conn
@@ -206,6 +206,15 @@ class SQLiteRepository:
         args.append(limit)
         with self._conn() as c:
             return [dict(r) for r in c.execute(q, args).fetchall()]
+
+    def fail_interrupted(self) -> int:
+        """Mark runs left queued/running by a previous process as failed. Returns count."""
+        with self._conn() as c:
+            return c.execute(
+                "UPDATE runs SET status = 'failed', finished_at = ?, error = ?"
+                " WHERE status IN ('queued', 'running')",
+                (_now(), "interrupted: service restarted before the run finished"),
+            ).rowcount
 
     def delete_run(self, run_id: str) -> bool:
         with self._conn() as c:

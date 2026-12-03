@@ -82,24 +82,37 @@ def build_continuous(
     contracts: pd.DataFrame,
     symbol: str,
     *,
-    roll_days_before_expiry: int = 2,
+    roll_days_before_expiry: int = 3,
 ) -> pd.DataFrame:
-    """Build a ratio back-adjusted front-month continuous series.
+    """Build a front-month continuous series for signals *and* tradable execution prices.
 
-    Rules (all decided using information available on the day itself):
+    Rules (every choice uses only information available on the day itself):
 
-    * On each date, the *active* contract is the nearest expiry whose number of
-      remaining sessions in the data (strictly after today, up to and including
-      expiry) is greater than ``roll_days_before_expiry``; otherwise the next one.
-    * When the active contract changes between day ``r-1`` and day ``r``, all
-      prices before ``r`` are multiplied by ``close_new[r-1] / close_old[r-1]``
-      (ratio back-adjustment). Daily *returns* of the held contract are preserved
-      exactly; price *levels* before the last roll are not tradable levels.
-    * ``roll`` is 1 on the first day the new contract is active. The engine
-      charges a round-trip of transaction costs on held positions on those days.
+    * **Active contract.** On each date it is the nearest expiry that still has at
+      least ``roll_days_before_expiry`` weekdays remaining after today (counting the
+      expiry day); otherwise the next expiry. With the default of 3, a contract is
+      rolled out of on the session when fewer than 3 weekdays remain, i.e. two
+      weekdays before expiry (one weekday of safety margin for exchange holidays,
+      which the weekday count ignores).
+    * **Execution prices.** ``open_unadj .. close_unadj`` are the actual traded
+      prices of the active contract. The engine executes, marks and sizes on these.
+    * **Expiry revisions.** If the active expiry changes by <= 7 days and the previous
+      expiry no longer trades, the exchange revised the contract's expiry date; this
+      is treated as the same contract (no roll).
+    * **Roll trades.** ``roll`` is 1 on the first day a new contract is active and
+      ``roll_from_open`` holds the *old* contract's open that day (its last close if it
+      did not trade). The engine sells/buys the held quantity of the old contract at
+      ``roll_from_open`` and re-opens it in the new contract at ``open_unadj`` - two
+      real fills with costs and slippage.
+    * **Signal prices.** ``open .. close`` are *forward* ratio-adjusted: at each roll
+      ``r`` every price from ``r`` on is multiplied by ``close_old[r-1] / close_new[r-1]``
+      (both known at the close of ``r-1``). Returns of the held contract are exact,
+      levels before the first roll equal traded prices, and - unlike back-adjustment -
+      no price ever depends on a roll that has not happened yet.
 
-    Returns a frame indexed by date with ``open, high, low, close, volume``
-    (volume in contracts), ``close_unadj``, ``expiry``, ``roll``, ``lot_size``.
+    Returns a frame indexed by date with ``open, high, low, close`` (adjusted),
+    ``volume`` (contracts), ``*_unadj``, ``roll_from_open``, ``expiry``, ``roll``,
+    ``lot_size`` and ``adj_factor``.
     """
     df = contracts[contracts["symbol"] == symbol].copy()
     if df.empty:
@@ -126,47 +139,57 @@ def build_continuous(
             chosen = live[-1] if live else max(g.index)
         active.append(pd.Timestamp(chosen))
 
+    def price(day: pd.Timestamp, expiry: pd.Timestamp, col: str) -> float:
+        g = by_date[day]
+        row = g[g.index == expiry]
+        if row.empty:
+            return float("nan")
+        return float(np.asarray(row[col].iloc[0], dtype="float64"))
+
     rows = []
-    for d, e in zip(dates, active, strict=True):
-        g = by_date[d]
-        r = g[g.index == e].iloc[0]
+    for i, (d, e) in enumerate(zip(dates, active, strict=True)):
         vals = {
-            k: float(np.asarray(r[k], dtype="float64"))
-            for k in ("open", "high", "low", "close", "contracts", "lot_size")
+            k: price(d, e, k) for k in ("open", "high", "low", "close", "contracts", "lot_size")
         }
+        rolled = i > 0 and e != active[i - 1]
+        if rolled and active[i - 1] not in by_date[d].index and abs((e - active[i - 1]).days) <= 7:
+            # Same contract, expiry date revised by the exchange (e.g. BANKNIFTY monthly
+            # expiry moved from Thursday to Wednesday in 2024): a continuation, not a roll.
+            rolled = False
+        roll_from = float("nan")
+        if rolled:
+            roll_from = price(d, active[i - 1], "open")
+            if not (roll_from > 0):  # old contract did not trade today: last close
+                roll_from = price(dates[i - 1], active[i - 1], "close")
         rows.append(
             {
                 "date": d,
-                "open": vals["open"],
-                "high": vals["high"],
-                "low": vals["low"],
-                "close": vals["close"],
-                "volume": vals["contracts"],
+                "open_unadj": vals["open"],
+                "high_unadj": vals["high"],
+                "low_unadj": vals["low"],
                 "close_unadj": vals["close"],
+                "volume": vals["contracts"],
                 "expiry": e,
                 "lot_size": vals["lot_size"],
+                "roll": int(rolled),
+                "roll_from_open": roll_from,
             }
         )
     out = pd.DataFrame(rows).set_index("date")
-    roll = (out["expiry"] != out["expiry"].shift(1)).astype(int).to_numpy(copy=True)
-    roll[0] = 0
-    out["roll"] = roll
 
-    # ratio back-adjustment, walking backwards through roll dates
+    # forward ratio adjustment: factor changes only at rolls, using closes of day r-1
     factor = np.ones(len(out))
     cum = 1.0
-    for i in range(len(out) - 1, 0, -1):
-        factor[i] = cum
-        if out["roll"].iloc[i] == 1:
+    for i in range(len(out)):
+        if i > 0 and out["roll"].iloc[i] == 1:
             prev_day = out.index[i - 1]
-            new_e = out["expiry"].iloc[i]
-            old_close = out["close"].iloc[i - 1]
-            g = by_date[prev_day]
-            if new_e in g.index and float(g.loc[new_e, "close"]) > 0 and old_close > 0:
-                cum *= float(g.loc[new_e, "close"]) / old_close
-    factor[0] = cum
+            old_c = float(out["close_unadj"].iloc[i - 1])
+            new_c = price(prev_day, pd.Timestamp(out["expiry"].iloc[i]), "close")
+            if old_c > 0 and new_c > 0:
+                cum *= old_c / new_c
+        factor[i] = cum
     for c in ("open", "high", "low", "close"):
-        out[c] = out[c] * factor
+        out[c] = out[f"{c}_unadj"] * factor
     out["adj_factor"] = factor
     out.index.name = "date"
     return out

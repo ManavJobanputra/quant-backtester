@@ -131,7 +131,8 @@ def test_slippage_applies_to_market_not_limit() -> None:
 def test_participation_cap_partial_fill_then_day_cancel() -> None:
     om, pf, br = setup(participation=0.1)
     o = place(om, br, qty=500)
-    fills = br.on_bar(T1, {"X": make_bar(v=2_000)}, 1)
+    br.on_bar(T0, {"X": make_bar(v=2_000)}, 0)  # yesterday's volume: 2_000
+    fills = br.on_bar(T1, {"X": make_bar(v=999_999)}, 1)  # today's volume is not known at open
     assert fills[0].quantity == 200
     apply(om, pf, fills)
     assert o.status is OrderStatus.PARTIALLY_FILLED
@@ -142,6 +143,7 @@ def test_participation_cap_partial_fill_then_day_cancel() -> None:
 def test_gtc_remainder_keeps_working() -> None:
     om, pf, br = setup(participation=0.1)
     o = place(om, br, qty=300, tif=TimeInForce.GTC)
+    br.on_bar(T0, {"X": make_bar(v=2_000)}, 0)
     apply(om, pf, br.on_bar(T1, {"X": make_bar(v=2_000)}, 1))
     assert br.end_of_bar(1) == [] and br.resting_ids == [o.order_id]
     apply(om, pf, br.on_bar(T2, {"X": make_bar(v=2_000)}, 2))
@@ -221,3 +223,50 @@ def test_cancel_removes_resting() -> None:
     o = place(om, br)
     br.cancel(o.order_id)
     assert br.on_bar(T1, {"X": make_bar()}, 1) == []
+
+
+def test_no_prior_volume_means_order_waits() -> None:
+    om, pf, br = setup(participation=0.1)
+    o = place(om, br, qty=10)
+    assert br.on_bar(T1, {"X": make_bar(v=1e6)}, 1) == []
+    assert br.end_of_bar(1) == [] and br.resting_ids == [o.order_id]  # not "tried"
+    assert len(br.on_bar(T2, {"X": make_bar(v=1e6)}, 2)) == 1
+
+
+def test_participation_uses_actual_lot_size_when_known() -> None:
+    om, pf, br = setup(participation=0.1)
+    place(om, br, sym="FUT", qty=1000)
+    # 100 contracts yesterday x real lot 25 = 2_500 units -> cap 250 (static lot 50 would give 500)
+    br.on_bar(T0, {"FUT": make_bar("FUT", v=100, lot_size=25.0)}, 0)
+    fills = br.on_bar(T1, {"FUT": make_bar("FUT", v=100, lot_size=25.0)}, 1)
+    assert fills[0].quantity == 250
+
+
+def test_margin_accounts_for_same_bar_fills_in_other_futures() -> None:
+    # equity 1e6, margin 10% -> total notional capacity 1e7 across ALL futures
+    om, pf, br = setup(cash=1e6)
+    place(om, br, sym="FUTA", qty=8_000)
+    place(om, br, sym="FUTB", qty=8_000)
+    bars = {s: make_bar(s, o=1000, h=1000, lo=1000, c=1000, v=1e6) for s in ("FUTA", "FUTB")}
+    fills = br.on_bar(T1, bars, 1)
+    total_margin = sum(f.quantity * f.price * 0.1 for f in fills)
+    assert total_margin <= 1e6 + 1e-6
+    assert [f.quantity for f in fills] == [8_000, 2_000]
+
+
+def test_roll_trades_close_old_contract_and_reopen_new() -> None:
+    om, pf, br = setup(cash=1e7)
+    pf.on_fill(fill("FUT", Side.BUY, 100, 20_000))
+    bar = make_bar("FUT", o=20_200, h=20_300, lo=20_100, c=20_250, roll=True, roll_from=20_050)
+    legs = br.roll_fills(pd.Timestamp("2025-01-10"), {"FUT": bar}, {"FUT": 100.0})
+    assert [(f.side, f.quantity, f.reference_price) for f in legs] == [
+        (Side.SELL, 100, 20_050),
+        (Side.BUY, 100, 20_200),
+    ]
+    for f in legs:
+        pf.on_fill(f)
+    pos = pf.positions["FUT"]
+    assert pos.quantity == 100 and pos.avg_price == 20_200
+    assert pos.realised_pnl == pytest.approx(100 * 50)  # gain on the old contract only
+    short = br.roll_fills(T1, {"FUT": bar}, {"FUT": -50.0})
+    assert [f.side for f in short] == [Side.BUY, Side.SELL]

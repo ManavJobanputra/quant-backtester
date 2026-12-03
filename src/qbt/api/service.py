@@ -54,6 +54,9 @@ class BacktestService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.repo = SQLiteRepository(settings.db_path)
+        recovered = self.repo.fail_interrupted()
+        if recovered:
+            log.warning("marked interrupted runs as failed", extra={"count": recovered})
         self.store = LocalStore(settings.data_dir)
         self.executor = ThreadPoolExecutor(
             max_workers=settings.max_workers, thread_name_prefix="qbt-run"
@@ -108,6 +111,9 @@ class BacktestService:
 
             try:
                 res = run_backtest(config, store=self.store, progress=progress)
+                if not self.repo.exists(run_id):  # deleted while running
+                    log.info("run deleted while running; result discarded")
+                    return
                 self.repo.save_result(run_id, res)
                 self.repo.set_status(run_id, "completed", progress=1.0)
                 log.info("run completed", extra={"result_hash": res.result_hash[:12]})
