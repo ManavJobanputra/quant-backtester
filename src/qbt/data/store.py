@@ -2,7 +2,7 @@
 
 Layout::
 
-    <root>/processed/daily/<SAFE_SYMBOL>.parquet   # index: date, cols: open high low close volume [...]
+    <root>/processed/daily/<SAFE_SYMBOL>.parquet   # index: date; cols: open high low close volume
 
 The store is the boundary between "fetching" (network, :mod:`qbt.data.sources`)
 and "simulation" (offline, deterministic). Backtests only ever read the store.

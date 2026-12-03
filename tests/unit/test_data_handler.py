@@ -2,8 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from helpers import synthetic_frames
 from qbt.data.handler import DataHandler, DataView, LookAheadError, align_panel
+
+from helpers import synthetic_frames
 
 
 def test_align_panel_unions_calendars_with_nan_gaps() -> None:

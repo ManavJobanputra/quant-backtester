@@ -101,7 +101,9 @@ class DataView:
         return out
 
     def latest(self, field: str = "close") -> np.ndarray:
-        return self.window(field, 1)[-1] if self._cursor >= 0 else np.full(len(self.symbols), np.nan)
+        return (
+            self.window(field, 1)[-1] if self._cursor >= 0 else np.full(len(self.symbols), np.nan)
+        )
 
     def history(self, field: str, n: int) -> pd.DataFrame:
         end = self._cursor + 1

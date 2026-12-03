@@ -1,9 +1,10 @@
 import pandas as pd
 import pytest
 
-from helpers import fill
 from qbt.engine import CausalityError, EventQueue
 from qbt.events import EventType, MarketEvent, OrderEvent, Side, SignalEvent
+
+from helpers import fill
 
 T0 = pd.Timestamp("2021-01-04")
 T1 = pd.Timestamp("2021-01-05")

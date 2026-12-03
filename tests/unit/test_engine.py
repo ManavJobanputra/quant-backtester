@@ -3,7 +3,6 @@ from collections.abc import Mapping
 import pandas as pd
 import pytest
 
-from helpers import frame_from_closes, synthetic_frames
 from qbt.data.handler import DataHandler, DataView
 from qbt.engine import Engine
 from qbt.execution.costs import IndianCostModel, ZeroCostModel
@@ -12,6 +11,8 @@ from qbt.orders import OrderStatus
 from qbt.portfolio.construction import LongOnlyEqualWeight, SignedEqualWeight
 from qbt.portfolio.risk import RiskLimits
 from qbt.strategy.base import Strategy
+
+from helpers import frame_from_closes, synthetic_frames
 
 
 class AlwaysLong(Strategy):

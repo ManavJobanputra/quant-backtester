@@ -123,8 +123,9 @@ class YFinanceSource:
         path = self.cache_path(symbol, start, end)
         if path.exists():
             return pd.read_parquet(path)
-        raw = retry(lambda: self._download(symbol, start, end), what=f"yfinance:{symbol}",
-                    sleep=self._sleep)
+        raw = retry(
+            lambda: self._download(symbol, start, end), what=f"yfinance:{symbol}", sleep=self._sleep
+        )
         if raw is None or len(raw) == 0:
             raise ValueError(f"no data returned for {symbol} {start}..{end}")
         df = _normalise_yf_frame(raw)

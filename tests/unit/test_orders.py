@@ -3,7 +3,6 @@ import itertools
 import pandas as pd
 import pytest
 
-from helpers import fill
 from qbt.events import OrderType, Side, TimeInForce
 from qbt.orders import (
     LEGAL_TRANSITIONS,
@@ -13,6 +12,8 @@ from qbt.orders import (
     OrderManager,
     OrderStatus,
 )
+
+from helpers import fill
 
 TS = pd.Timestamp("2021-01-04")
 

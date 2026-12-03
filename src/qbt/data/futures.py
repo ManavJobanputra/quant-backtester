@@ -34,11 +34,15 @@ FO_COLUMNS = [
 
 def parse_fo_bhavcopy_legacy(raw: pd.DataFrame, symbols: Sequence[str]) -> pd.DataFrame:
     df = raw.rename(columns=lambda c: str(c).strip())
-    df = df[(df["INSTRUMENT"].astype(str).str.strip() == "FUTIDX")
-            & (df["SYMBOL"].astype(str).str.strip().isin(symbols))]
+    df = df[
+        (df["INSTRUMENT"].astype(str).str.strip() == "FUTIDX")
+        & (df["SYMBOL"].astype(str).str.strip().isin(symbols))
+    ]
     out = pd.DataFrame(
         {
-            "trade_date": pd.to_datetime(df["TIMESTAMP"].astype(str).str.strip(), format="%d-%b-%Y"),
+            "trade_date": pd.to_datetime(
+                df["TIMESTAMP"].astype(str).str.strip(), format="%d-%b-%Y"
+            ),
             "symbol": df["SYMBOL"].astype(str).str.strip(),
             "expiry": pd.to_datetime(df["EXPIRY_DT"].astype(str).str.strip(), format="%d-%b-%Y"),
             "open": df["OPEN"].astype(float),
@@ -106,8 +110,11 @@ def build_continuous(
     # Weekdays remaining after `day` up to and including `expiry`. Uses only the
     # weekday calendar (known in advance), never the future data itself.
     def sessions_left(day: pd.Timestamp, expiry: pd.Timestamp) -> int:
-        return int(np.busday_count((day + pd.Timedelta(days=1)).date(),
-                                   (expiry + pd.Timedelta(days=1)).date()))
+        return int(
+            np.busday_count(
+                (day + pd.Timedelta(days=1)).date(), (expiry + pd.Timedelta(days=1)).date()
+            )
+        )
 
     by_date = {d: g.set_index("expiry") for d, g in df.groupby("trade_date")}
     active: list[pd.Timestamp] = []
@@ -123,8 +130,10 @@ def build_continuous(
     for d, e in zip(dates, active, strict=True):
         g = by_date[d]
         r = g[g.index == e].iloc[0]
-        vals = {k: float(np.asarray(r[k], dtype="float64")) for k in
-                ("open", "high", "low", "close", "contracts", "lot_size")}
+        vals = {
+            k: float(np.asarray(r[k], dtype="float64"))
+            for k in ("open", "high", "low", "close", "contracts", "lot_size")
+        }
         rows.append(
             {
                 "date": d,
