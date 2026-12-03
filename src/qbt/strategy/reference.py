@@ -255,3 +255,30 @@ class BuyAndHold(Strategy):
     def generate(self, view: DataView) -> Mapping[str, float] | None:
         last = view.latest("close")
         return {s: 1.0 if np.isfinite(v) else 0.0 for s, v in zip(view.symbols, last, strict=True)}
+
+
+class _EWParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rebalance_every: int = Field(21, ge=1)
+
+
+@register
+class EqualWeightRebalanced(Strategy):
+    """Benchmark: equal weight in every listed symbol, rebalanced every N bars.
+
+    Rationale: on a *current-constituent* universe this benchmark carries the same
+    survivorship bias as any strategy run on it, so "strategy minus this benchmark"
+    is a fairer read of skill than "strategy minus the index".
+    """
+
+    name = "equal_weight"
+    rationale = "Same-universe passive benchmark (cancels part of the survivorship bias)."
+    Params = _EWParams
+    default_sizer = "long_only_equal"
+
+    def should_rebalance(self, view: DataView) -> bool:
+        return bool(view.bar_index % int(self.params.rebalance_every) == 0)
+
+    def generate(self, view: DataView) -> Mapping[str, float] | None:
+        last = view.latest("close")
+        return {s: 1.0 if np.isfinite(v) else 0.0 for s, v in zip(view.symbols, last, strict=True)}

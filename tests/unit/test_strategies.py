@@ -39,6 +39,7 @@ def test_registry_contains_reference_strategies() -> None:
         "zscore_reversion",
         "index_futures_trend",
         "buy_and_hold",
+        "equal_weight",
     } <= names
     assert get_strategy("xs_momentum") is CrossSectionalMomentum
     with pytest.raises(KeyError):
@@ -172,3 +173,14 @@ def test_strategy_too_short_window_returns_none() -> None:
     assert MovingAverageCrossover(fast=1, slow=5).generate(h.view) is None
     assert CrossSectionalMomentum(lookback=5, skip=1).generate(h.view) is None
     assert ZScoreMeanReversion(lookback=5).generate(h.view) is None
+
+
+def test_equal_weight_rebalances_on_schedule() -> None:
+    from qbt.strategy.reference import EqualWeightRebalanced
+
+    f = synthetic_frames(n=25)
+    f["SYNTHETIC_C"] = f["SYNTHETIC_C"].iloc[12:]
+    sigs = step_all(f, EqualWeightRebalanced(rebalance_every=10))
+    fired = [i for i, s in enumerate(sigs) if s is not None]
+    assert fired == [0, 10, 20]
+    assert sigs[10]["SYNTHETIC_C"] == 0.0 and sigs[20]["SYNTHETIC_C"] == 1.0  # type: ignore[index]
