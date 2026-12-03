@@ -51,19 +51,18 @@ def by_key(d: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def render(d: dict[str, Any]) -> str:
-    S = by_key(d)
     live = [s for s in d["strategies"] if "skipped" not in s]
     m = d["machine"]
-    L: list[str] = []
-    L.append("# Results\n")
-    L.append(
+    lines: list[str] = []
+    lines.append("# Results\n")
+    lines.append(
         f"> **Generated** by `scripts/make_report.py` from `reports/results.json`, which was "
         f"written by `scripts/run_reference_backtests.py` at {d['generated_at_utc']} "
         f"(git `{d.get('git_commit')}`) on {m['cpu']}, {m['logical_cpus']} logical CPUs, "
         f"{f2(m.get('memory_gb'))} GB RAM, Python {m['python']}. Do not edit by hand.\n"
     )
-    L.append("## Read this first\n")
-    L.append(
+    lines.append("## Read this first\n")
+    lines.append(
         "* **Survivorship bias.** The equity universe is the *current* NIFTY 50 list applied "
         "to history. Names that were dropped from the index (often after underperforming) are "
         "missing and recent winners are included from 2015. Absolute returns of the equity "
@@ -80,7 +79,7 @@ def render(d: dict[str, Any]) -> str:
         f"* Starting capital {inr(d['capital'])}; risk-free rate 0 in Sharpe.\n"
     )
 
-    L.append("## Data actually used\n")
+    lines.append("## Data actually used\n")
     rows = []
     for name, ds in d["data"].items():
         if not isinstance(ds, dict) or "n_symbols" not in ds:
@@ -96,7 +95,7 @@ def render(d: dict[str, Any]) -> str:
                 f"`{ds['data_hash'][:12]}`",
             ]
         )
-    L.append(
+    lines.append(
         table(
             [
                 "dataset",
@@ -112,22 +111,22 @@ def render(d: dict[str, Any]) -> str:
     )
     eq = d["data"].get("equities", {})
     if eq.get("symbols_listed_after_start"):
-        L.append(
+        lines.append(
             "\nListed (on Yahoo) after the start date, so they enter the universe late: "
             + ", ".join(f"{k} ({v})" for k, v in eq["symbols_listed_after_start"].items())
             + "."
         )
     fut = d["data"].get("futures")
     if fut:
-        L.append(
+        lines.append(
             f"\nFutures: {fut.get('bhavcopy_days_requested')} daily NSE F&O bhavcopies requested, "
             f"{fut.get('bhavcopy_days_failed')} failed; rolls: "
             + ", ".join(f"{k} {v}" for k, v in fut.get("rolls", {}).items())
             + "."
         )
-    L.append("")
+    lines.append("")
 
-    L.append("## Headline (full period, costs on)\n")
+    lines.append("## Headline (full period, costs on)\n")
     rows = []
     for s in live:
         f = s["full"]
@@ -145,7 +144,7 @@ def render(d: dict[str, Any]) -> str:
                 inr(f["total_costs"]),
             ]
         )
-    L.append(
+    lines.append(
         table(
             [
                 "strategy",
@@ -162,16 +161,18 @@ def render(d: dict[str, Any]) -> str:
             rows,
         )
     )
-    L.append(
+    lines.append(
         "\nSharpe CI: stationary block bootstrap (1,000 resamples, mean block 20 days). "
         "PSR: probability the true Sharpe > 0 given sample length, skew and kurtosis.\n"
     )
     skipped = [s for s in d["strategies"] if "skipped" in s]
     if skipped:
-        L.append("Skipped: " + ", ".join(f"`{s['key']}` ({s['skipped']})" for s in skipped) + "\n")
+        lines.append(
+            "Skipped: " + ", ".join(f"`{s['key']}` ({s['skipped']})" for s in skipped) + "\n"
+        )
 
-    L.append("## In-sample vs out-of-sample\n")
-    L.append(
+    lines.append("## In-sample vs out-of-sample\n")
+    lines.append(
         "Splits are fixed in advance: equities IS "
         f"{' → '.join(d['splits']['equities']['in_sample'])}, OOS "
         f"{' → '.join(d['splits']['equities']['out_of_sample'])}; futures IS "
@@ -194,7 +195,7 @@ def render(d: dict[str, Any]) -> str:
                 pct(o["max_drawdown"]),
             ]
         )
-    L.append(
+    lines.append(
         table(
             [
                 "strategy",
@@ -208,9 +209,9 @@ def render(d: dict[str, Any]) -> str:
             rows,
         )
     )
-    L.append("")
+    lines.append("")
 
-    L.append("## What costs do\n")
+    lines.append("## What costs do\n")
     rows = []
     for s in live:
         fr, f = s["frictionless"], s["full"]
@@ -229,7 +230,7 @@ def render(d: dict[str, Any]) -> str:
                 str(s.get("roll_fills", 0)),
             ]
         )
-    L.append(
+    lines.append(
         table(
             [
                 "strategy",
@@ -246,15 +247,15 @@ def render(d: dict[str, Any]) -> str:
             rows,
         )
     )
-    L.append(
+    lines.append(
         '\n("net" includes 5 bps slippage per fill on top of statutory charges; '
         "slippage is not part of the charge columns.)\n"
     )
 
     sweeps = [s for s in live if "sweep" in s]
     if sweeps:
-        L.append("## Parameter sweeps: how much of the best result is selection?\n")
-        L.append(
+        lines.append("## Parameter sweeps: how much of the best result is selection?\n")
+        lines.append(
             "Each grid is evaluated **only on the in-sample window**; every attempted "
             "combination counts as a trial (invalid ones included). DSR = deflated Sharpe "
             "ratio (Bailey & López de Prado 2014): the probability that the winner's "
@@ -278,7 +279,7 @@ def render(d: dict[str, Any]) -> str:
                     f2(s["out_of_sample"]["sharpe"]),
                 ]
             )
-        L.append(
+        lines.append(
             table(
                 [
                     "strategy",
@@ -299,15 +300,15 @@ def render(d: dict[str, Any]) -> str:
             f"* `{s['key']}`: {s['sweep']['warning']}" for s in sweeps if s["sweep"].get("warning")
         ]
         if warns:
-            L.append("\nWarnings emitted by the sweep runner:\n")
-            L.extend(warns)
-        L.append("")
+            lines.append("\nWarnings emitted by the sweep runner:\n")
+            lines.extend(warns)
+        lines.append("")
 
     wf = d.get("walk_forward")
     if wf:
-        L.append("## Walk-forward (rolling re-selection)\n")
+        lines.append("## Walk-forward (rolling re-selection)\n")
         for name, w in wf.items():
-            L.append(
+            lines.append(
                 f"**`{name}`** — {w['total_trials']} trials across {len(w['folds'])} folds; "
                 f"mean IS Sharpe of the selected params {f2(w['is_sharpe_mean'])}, stitched "
                 f"OOS Sharpe {f2(w['oos_sharpe_stitched'])}, OOS CAGR "
@@ -325,16 +326,18 @@ def render(d: dict[str, Any]) -> str:
                 ]
                 for f in w["folds"]
             ]
-            L.append(table(["train", "test", "selected", "IS Sharpe", "OOS Sharpe", "DSR"], rows))
+            lines.append(
+                table(["train", "test", "selected", "IS Sharpe", "OOS Sharpe", "DSR"], rows)
+            )
             for n in w.get("notes", []):
-                L.append(f"\n> {n}")
-            L.append("")
+                lines.append(f"\n> {n}")
+            lines.append("")
 
     cs = [s for s in live if s.get("cost_sensitivity")]
     if cs:
-        L.append("## Cost and slippage sensitivity (full period)\n")
+        lines.append("## Cost and slippage sensitivity (full period)\n")
         for s in cs:
-            L.append(f"**`{s['key']}`**\n")
+            lines.append(f"**`{s['key']}`**\n")
             rows = [
                 [
                     r["scenario"],
@@ -345,21 +348,21 @@ def render(d: dict[str, Any]) -> str:
                 ]
                 for r in s["cost_sensitivity"]
             ]
-            L.append(table(["scenario", "Sharpe", "CAGR", "max DD", "charges paid"], rows))
-            L.append("")
+            lines.append(table(["scenario", "Sharpe", "CAGR", "max DD", "charges paid"], rows))
+            lines.append("")
 
     ap = d.get("alpha_pool")
     if ap:
-        L.append("## Alpha pool: correlation and marginal contribution\n")
-        L.append(
+        lines.append("## Alpha pool: correlation and marginal contribution\n")
+        lines.append(
             f"Daily returns over the common window {ap['overlap'][0]} → {ap['overlap'][1]} "
             f"({ap['overlap_days']} days). Marginal Sharpe = Sharpe of the equal-weight "
             "pool including the strategy minus the pool without it.\n"
         )
         keys = list(ap["correlation"])
         rows = [[f"`{a}`"] + [f2(ap["correlation"][a][b]) for b in keys] for a in keys]
-        L.append(table(["corr"] + [f"`{k}`" for k in keys], rows))
-        L.append("")
+        lines.append(table(["corr"] + [f"`{k}`" for k in keys], rows))
+        lines.append("")
         rows = [
             [
                 f"`{k}`",
@@ -371,7 +374,7 @@ def render(d: dict[str, Any]) -> str:
             ]
             for k, v in ap["marginal"].items()
         ]
-        L.append(
+        lines.append(
             table(
                 [
                     "strategy",
@@ -384,9 +387,9 @@ def render(d: dict[str, Any]) -> str:
                 rows,
             )
         )
-        L.append("")
+        lines.append("")
 
-    L.append("## Capacity screen (participation in daily volume)\n")
+    lines.append("## Capacity screen (participation in daily volume)\n")
     rows = []
     for s in live:
         c = s.get("capacity", {})
@@ -399,7 +402,7 @@ def render(d: dict[str, Any]) -> str:
                 inr(c.get("capacity_at_target")),
             ]
         )
-    L.append(
+    lines.append(
         table(
             [
                 "strategy",
@@ -411,15 +414,15 @@ def render(d: dict[str, Any]) -> str:
             rows,
         )
     )
-    L.append(
+    lines.append(
         "\nCrude linear extrapolation from daily volume; ignores intraday liquidity and "
         "impact feedback. An order-of-magnitude screen only.\n"
     )
 
     rb = d.get("runtime_benchmark")
     if rb:
-        L.append("## Runtime\n")
-        L.append(
+        lines.append("## Runtime\n")
+        lines.append(
             f"{rb['what']}: {rb['bars']} bars × {rb['instruments']} instruments, "
             f"{rb['repeats']} repeats. Median wall time {rb['median_total_s']:.2f} s "
             f"(engine loop {rb['median_engine_s']:.2f} s) on {m['cpu']}. Events processed "
@@ -427,15 +430,17 @@ def render(d: dict[str, Any]) -> str:
         )
 
     if fut and fut.get("lot_sizes_observed_udiff"):
-        L.append("## Futures lot sizes observed in the fetched UDiFF bhavcopies\n")
+        lines.append("## Futures lot sizes observed in the fetched UDiFF bhavcopies\n")
         rows = [
             [k, str(x["lot_size"]), x["first_seen"], x["last_seen"]]
             for k, v in fut["lot_sizes_observed_udiff"].items()
             for x in v
         ]
-        L.append(table(["symbol", "lot size", "first seen", "last seen"], rows))
-        L.append("\nThe engine uses one static lot size per contract (see docs/LIMITATIONS.md).\n")
-    return "\n".join(L) + "\n"
+        lines.append(table(["symbol", "lot size", "first seen", "last seen"], rows))
+        lines.append(
+            "\nThe engine uses one static lot size per contract (see docs/LIMITATIONS.md).\n"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def readme_block(d: dict[str, Any]) -> str:
