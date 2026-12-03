@@ -22,12 +22,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 _CONTEXT: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
-    "qbt_log_context", default={}  # noqa: B039 - never mutated, always replaced
+    "qbt_log_context",
+    default={},  # noqa: B039 - never mutated, always replaced
 )
 
-_RESERVED = set(
-    logging.LogRecord("x", 0, "x", 0, "x", None, None).__dict__.keys()
-) | {"message", "asctime", "taskName"}
+_RESERVED = set(logging.LogRecord("x", 0, "x", 0, "x", None, None).__dict__.keys()) | {
+    "message",
+    "asctime",
+    "taskName",
+}
 
 
 @contextmanager

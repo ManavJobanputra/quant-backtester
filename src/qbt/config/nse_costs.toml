@@ -1,0 +1,91 @@
+# Indian (NSE) transaction-cost schedule used by qbt.execution.costs.IndianCostModel.
+#
+# !!! RATES CHANGE. These were compiled on 2026-12-04 and are approximations. !!!
+# Verify against the latest NSE circulars / your broker's charges page before
+# relying on any absolute cost number.
+#
+# Sources consulted (2026-12-04):
+#   * Zerodha charges page            https://zerodha.com/charges
+#   * Zerodha Z-Connect "Update 01 Oct 2024" (futures STT 0.0125% -> 0.02%,
+#     futures exchange txn charge 0.00183% -> 0.00173%)
+#   * Union Budget 2026-27 coverage (Business Standard, 5paisa, 2026-02/03):
+#     futures STT 0.02% -> 0.05% and option-premium STT 0.1% -> 0.15%, effective 2026-04-01
+#   * Finance Act 2023: futures STT 0.01% -> 0.0125% from 2023-04-01
+#
+# Known simplifications (also in docs/LIMITATIONS.md):
+#   * Rates before the earliest `effective_from` reuse the earliest schedule.
+#   * Stamp duty was state-specific before 2020-07-01; we use the uniform post-2020 rate.
+#   * Equity exchange txn charge 0.00297% from 2024-10-01 is NOT confirmed from a primary
+#     source (0.00322% before) - flagged as unverified.
+#   * Brokerage models a discount broker (Rs 0 delivery, min(Rs 20, 0.03%) per F&O order).
+#   * GST 18% applies to brokerage + exchange txn charges + SEBI fees.
+#
+# All percentage rates are expressed as fractions of turnover (0.001 == 0.1%).
+# Sides: "buy", "sell" or "both".
+
+gst_rate = 0.18
+sebi_fee_rate = 0.000001          # Rs 10 per crore
+
+[[equity_delivery]]
+effective_from = "2000-01-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001                  # 0.1% both sides
+stt_side = "both"
+exchange_txn_rate = 0.0000322     # NSE 0.00322%
+stamp_rate = 0.00015              # 0.015% buy side
+stamp_side = "buy"
+
+[[equity_delivery]]
+effective_from = "2024-10-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001
+stt_side = "both"
+exchange_txn_rate = 0.0000297     # NSE 0.00297% (UNVERIFIED, see header)
+stamp_rate = 0.00015
+stamp_side = "buy"
+
+[[index_futures]]
+effective_from = "2000-01-01"
+brokerage_rate = 0.0003           # 0.03% ...
+brokerage_cap = 20.0              # ... capped at Rs 20 per executed order
+stt_rate = 0.0001                 # 0.01% sell side
+stt_side = "sell"
+exchange_txn_rate = 0.000019      # 0.0019%
+stamp_rate = 0.00002              # 0.002% buy side
+stamp_side = "buy"
+
+[[index_futures]]
+effective_from = "2023-04-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.000125               # 0.0125% sell side
+stt_side = "sell"
+exchange_txn_rate = 0.0000183     # 0.00183%
+stamp_rate = 0.00002
+stamp_side = "buy"
+
+[[index_futures]]
+effective_from = "2024-10-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.0002                 # 0.02% sell side
+stt_side = "sell"
+exchange_txn_rate = 0.0000173     # 0.00173%
+stamp_rate = 0.00002
+stamp_side = "buy"
+
+[[index_futures]]
+effective_from = "2026-04-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.0005                 # 0.05% sell side (Budget 2026-27)
+stt_side = "sell"
+exchange_txn_rate = 0.0000173
+stamp_rate = 0.00002
+stamp_side = "buy"
+
+# Index cash (e.g. ^NSEI) is not directly tradable; it is modelled with the
+# equity-delivery schedule only so that index buy-and-hold benchmarks pay a
+# realistic, ETF-like cost. See docs/DECISIONS.md.

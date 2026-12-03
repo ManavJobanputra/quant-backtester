@@ -15,7 +15,7 @@ coverage.xml
 htmlcov/
 
 # Data, databases and outputs (never committed; tests use tests/fixtures)
-data/
+/data/
 *.db
 *.sqlite
 *.sqlite3
