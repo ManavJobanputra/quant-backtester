@@ -24,7 +24,8 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 def pytest_facts() -> dict[str, Any]:
     py = sys.executable
-    collected = run([py, "-m", "pytest", "--collect-only", "-q", "-m", "not network"])
+    # pyproject addopts already include -q; a second -q changes the summary format
+    collected = run([py, "-m", "pytest", "--collect-only", "-m", "not network"])
     m = re.search(r"(\d+)(?:/\d+)? tests? collected", collected.stdout + collected.stderr)
     n_collected = int(m.group(1)) if m else None
     cov_json = Path(tempfile.mkdtemp()) / "coverage.json"
@@ -33,7 +34,6 @@ def pytest_facts() -> dict[str, Any]:
             py,
             "-m",
             "pytest",
-            "-q",
             "-m",
             "not network",
             "--cov=qbt",
@@ -43,7 +43,8 @@ def pytest_facts() -> dict[str, Any]:
             "no:cacheprovider",
         ]
     )
-    tail = (res.stdout + res.stderr).strip().splitlines()[-1] if res.stdout else ""
+    out_lines = (res.stdout + res.stderr).strip().splitlines()
+    tail = next((ln for ln in reversed(out_lines) if re.search(r"\d+ passed", ln)), "")
     passed = re.search(r"(\d+) passed", tail)
     failed = re.search(r"(\d+) failed", tail)
     secs = re.search(r"in ([\d.]+)s", tail)
@@ -214,9 +215,9 @@ def render(f: dict[str, Any]) -> str:
                 "union of symbols in `reports/results.json`",
             ),
             (
-                "date range backtested",
+                "date range scored (after warm-up)",
                 f"{b['date_range'][0]} → {b['date_range'][1]}",
-                "`reports/results.json`",
+                "`reports/results.json`; data from 2015-01-01 (equities), 2019-01-01 (futures)",
             ),
             (
                 "equity daily bars (NIFTY 50 universe)",
