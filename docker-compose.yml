@@ -1,0 +1,20 @@
+services:
+  api:
+    build: .
+    image: quant-backtester:latest
+    ports:
+      - "8000:8000"
+    environment:
+      QBT_DB_PATH: /app/var/qbt.db
+      QBT_DATA_DIR: /app/data
+      QBT_MAX_WORKERS: "2"
+      QBT_LOG_LEVEL: INFO
+    volumes:
+      # Real market data fetched on the host by `make data` (read-only in the container).
+      - ./data:/app/data:ro
+      # SQLite database survives container restarts.
+      - qbt-var:/app/var
+    restart: unless-stopped
+
+volumes:
+  qbt-var:
