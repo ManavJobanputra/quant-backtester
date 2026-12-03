@@ -72,7 +72,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
 markers = ["network: requires internet access (deselected by default in CI)"]
-filterwarnings = ["ignore::DeprecationWarning:yfinance.*"]
+filterwarnings = ["ignore::DeprecationWarning:yfinance.*", "ignore:Using `httpx` with `starlette.testclient`"]
 
 [tool.coverage.run]
 source = ["qbt"]

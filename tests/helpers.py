@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from qbt.data.store import LocalStore
 from qbt.events import Bar, CostBreakdown, FillEvent, Side
 from qbt.execution.costs import ZeroCostModel
 from qbt.execution.slippage import NoSlippage
@@ -129,6 +131,27 @@ __all__ = [
     "fill",
     "frame_from_closes",
     "instruments",
+    "load_real_sample",
     "make_bar",
+    "real_store",
     "synthetic_frames",
 ]
+
+
+REAL_SAMPLE = Path(__file__).parent / "fixtures" / "REAL_nse_daily_sample_2023_2024.csv"
+
+
+def load_real_sample() -> dict[str, pd.DataFrame]:
+    """REAL NSE daily bars (6 symbols, 2023-2024) committed as a small test fixture."""
+    df = pd.read_csv(REAL_SAMPLE, comment="#", parse_dates=["date"])
+    out: dict[str, pd.DataFrame] = {}
+    for sym, g in df.groupby("symbol"):
+        out[str(sym)] = g.drop(columns="symbol").set_index("date").astype("float64")
+    return out
+
+
+def real_store(root: Path) -> LocalStore:
+    store = LocalStore(root)
+    for sym, df in load_real_sample().items():
+        store.save(sym, df)
+    return store
