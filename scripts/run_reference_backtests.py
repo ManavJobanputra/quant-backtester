@@ -348,6 +348,27 @@ def futures_lot_sizes(root: Path) -> dict[str, Any]:
     return out
 
 
+def carry_vs_spot(store: LocalStore) -> dict[str, Any]:
+    """Measured gap between the index and its (forward-adjusted) continuous future over the
+    futures scoring window. The engine credits no interest on idle collateral, so futures
+    returns lag spot by roughly this cost of carry."""
+    out = {}
+    for fut, spot in (("NIFTY_FUT", "^NSEI"), ("BANKNIFTY_FUT", "^NSEBANK")):
+        f = store.load(fut, FUT_LIVE, FUT_END)["close"]
+        s = store.load(spot, FUT_LIVE, FUT_END)["close"]
+        yrs = (len(f) - 1) / 252
+        fc = (f.iloc[-1] / f.iloc[0]) ** (1 / yrs) - 1
+        sc = (s.iloc[-1] / s.iloc[0]) ** (1 / yrs) - 1
+        out[fut] = {
+            "spot": spot,
+            "window": [FUT_LIVE, FUT_END],
+            "spot_cagr": sc,
+            "futures_cagr": fc,
+            "implied_carry_per_year": (1 + sc) / (1 + fc) - 1,
+        }
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default="data")
@@ -405,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
             "bhavcopy_days_failed": fm.get("days_failed"),
             "failed_days": sorted(fm.get("failed_days", {}))[:50],
             "lot_sizes_observed_udiff": futures_lot_sizes(root),
+            "carry_vs_spot": carry_vs_spot(store),
         }
 
     results, pool = [], AlphaPool()
@@ -468,11 +490,17 @@ def main(argv: list[str] | None = None) -> int:
                 ff,
                 train_years=2,
                 test_years=1,
+                data_start=FUT_LIVE,
             ).summary()
         base = BacktestConfig(strategy="xs_momentum", symbols=["NIFTY50"], initial_capital=CAPITAL)
         ef = store.load_many(eq_syms, EQ_START, EQ_END)
         wf["xs_momentum_nifty50"] = walk_forward(
-            base, {"lookback": [126, 252], "skip": [0, 21]}, ef, train_years=3, test_years=1
+            base,
+            {"lookback": [126, 252], "skip": [0, 21]},
+            ef,
+            train_years=3,
+            test_years=1,
+            data_start=EQ_LIVE,
         ).summary()
         report["walk_forward"] = wf
 

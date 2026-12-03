@@ -43,10 +43,23 @@ failing is recorded and skipped.
 * Expiry dates are read from the files, never computed. (NSE moved index-derivative expiries from
   Thursday to Tuesday in 2025; holidays move expiry to the previous session. Reading the column
   makes these rule changes irrelevant to the code.)
-* Front month = nearest expiry with at least 2 weekdays remaining after today; the series rolls
-  to the next contract when fewer remain. Only the weekday calendar (known in advance) is used.
-* Ratio back-adjustment: on a roll from contract A to B on day r, all earlier prices are
-  multiplied by `close_B(r−1) / close_A(r−1)`.
+* Front month = nearest expiry with at least 3 weekdays remaining after today (counting the
+  expiry day); the series rolls to the next contract when fewer remain, i.e. two weekdays before
+  expiry. Only the weekday calendar (known in advance) is used.
+* **Expiry revisions.** NSE occasionally revises a live contract's expiry (e.g. BANKNIFTY monthly
+  expiry moved from Thursday to Wednesday in 2024, so the March 2024 contract changed from
+  2024-03-28 to 2024-03-27 mid-life). A change of ≤ 7 days where the old date no longer trades is
+  treated as the same contract, not a roll. Before this rule, BANKNIFTY showed 97 "rolls" with a
+  minimum gap of 3 days; after it, both NIFTY and BANKNIFTY show one roll per month.
+* **Two price sets per bar.** `*_unadj` columns are the traded prices of the active contract
+  (used for execution, sizing, costs, margin and marking). `open..close` are *forward*
+  ratio-adjusted for signals: from each roll on day r, prices are multiplied by
+  `close_old(r−1) / close_new(r−1)`. Unlike back-adjustment, no adjusted price depends on a later
+  roll, which an independent review showed would otherwise leak future roll ratios into position
+  sizes and costs.
+* **Roll trades.** On a roll day the engine closes the held quantity of the old contract at its
+  open (`roll_from_open`; its previous close if it did not trade) and reopens it in the new
+  contract at the new contract's open.
 
 ## Calendar and holidays
 
@@ -59,5 +72,6 @@ from `^NSEI`. Yahoo's `^NSEI` lacks a few real sessions, so stocks show a small 
 ## Shorting and lots
 
 * Cash equities: lot size 1, not shortable overnight (`Instrument.shortable = False`).
-* Index futures: shortable, margin 12% of notional (static assumption), lot sizes as observed in
-  the latest bhavcopy (NIFTY 75, BANKNIFTY 30 on 2025-11-27).
+* Index futures: shortable, margin 12% of notional (static assumption). Orders are rounded to
+  the lot in force on the last fetched day (NIFTY 65, BANKNIFTY 30); the full history of lots
+  observed in the UDiFF files is tabulated in RESULTS.md.

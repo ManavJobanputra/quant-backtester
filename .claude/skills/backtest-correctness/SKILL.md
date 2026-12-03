@@ -21,7 +21,11 @@ touched.
 * Sizing at bar `t` may use bar `t`'s close (it is known at decision time), but the
   execution price is the *next* bar's open (or limit/stop), never `t`'s close.
 * Futures roll decisions use only the weekday calendar and expiry dates (known in advance),
-  never future prices (`qbt.data.futures.build_continuous`).
+  never future prices, and adjusted prices are *forward*-adjusted
+  (`qbt.data.futures.build_continuous`; test
+  `tests/regression/test_futures_lookahead.py`).
+* Anything that limits a fill at the open (participation caps, impact models) may only use
+  information from earlier bars - e.g. the previous bar's volume, never the same day's.
 
 **Regression tests to keep green / extend:**
 * `tests/regression/test_lookahead.py::test_cheater_blocked_by_api` - `LookAheadCheater`

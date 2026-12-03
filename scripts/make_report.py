@@ -77,6 +77,15 @@ def render(d: dict[str, Any]) -> str:
         "* `^NSEI` is a **price** index (no dividends); equities are dividend-adjusted. The "
         "index benchmark understates total return by roughly the dividend yield.\n"
         f"* Starting capital {inr(d['capital'])}; risk-free rate 0 in Sharpe.\n"
+        "* **Common scoring windows.** Data starts earlier (equities 2015, futures 2019) to warm "
+        "up indicators; every strategy *and* benchmark is scored only from the same live date "
+        "(shown in the period column), so no row compares a flat warm-up with an invested "
+        "benchmark.\n"
+        "* Futures are executed and marked at the traded prices of the front contract; signals "
+        "use a forward-adjusted series; each monthly roll is two real trades. **No interest is "
+        "credited on futures collateral**, so absolute futures returns are understated by about "
+        "the cost of carry (measured below); compare futures strategies with the futures "
+        "benchmark.\n"
     )
 
     lines.append("## Data actually used\n")
@@ -126,7 +135,7 @@ def render(d: dict[str, Any]) -> str:
         )
     lines.append("")
 
-    lines.append("## Headline (full period, costs on)\n")
+    lines.append("## Headline (full scoring period, costs on)\n")
     rows = []
     for s in live:
         f = s["full"]
@@ -335,7 +344,7 @@ def render(d: dict[str, Any]) -> str:
 
     cs = [s for s in live if s.get("cost_sensitivity")]
     if cs:
-        lines.append("## Cost and slippage sensitivity (full period)\n")
+        lines.append("## Cost and slippage sensitivity (full scoring period)\n")
         for s in cs:
             lines.append(f"**`{s['key']}`**\n")
             rows = [
@@ -378,7 +387,7 @@ def render(d: dict[str, Any]) -> str:
             table(
                 [
                     "strategy",
-                    "max |corr| to others",
+                    "max abs corr to others",
                     "pool SR without",
                     "pool SR with",
                     "marginal SR",
@@ -427,6 +436,41 @@ def render(d: dict[str, Any]) -> str:
             f"{rb['repeats']} repeats. Median wall time {rb['median_total_s']:.2f} s "
             f"(engine loop {rb['median_engine_s']:.2f} s) on {m['cpu']}. Events processed "
             f"per run: " + ", ".join(f"{k} {v:,}" for k, v in rb["events"].items()) + ".\n"
+        )
+
+    if fut and fut.get("carry_vs_spot"):
+        lines.append("## Futures vs spot: the carry the engine does not credit\n")
+        lines.append(
+            "The engine holds futures collateral as cash earning 0%. A real account earns "
+            "roughly the money-market rate on it, which is what the futures price embeds as "
+            "cost of carry. Measured over the futures scoring window:\n"
+        )
+        rows = [
+            [
+                k,
+                v["spot"],
+                pct(v["spot_cagr"]),
+                pct(v["futures_cagr"]),
+                pct(v["implied_carry_per_year"]),
+            ]
+            for k, v in fut["carry_vs_spot"].items()
+        ]
+        lines.append(
+            table(
+                [
+                    "future",
+                    "spot index",
+                    "spot CAGR (price)",
+                    "futures CAGR (adj.)",
+                    "implied carry / yr",
+                ],
+                rows,
+            )
+        )
+        lines.append(
+            "\nSo absolute futures returns are understated relative to cash equities by about "
+            "the implied carry. Compare `index_futures_trend` with "
+            "`buy_and_hold_nifty_futures` (same accounting), not with equity strategies.\n"
         )
 
     if fut and fut.get("lot_sizes_observed_udiff"):

@@ -20,13 +20,19 @@
 * **Calendar.** The NSE session calendar is approximated by `^NSEI` bars on Yahoo, which are
   missing a handful of genuine sessions (e.g. some 1 January sessions and Muhurat sessions);
   these show up as soft `extra_session` validation flags on stocks.
-* **Futures continuous series.** Front month, rolled two weekdays before expiry, ratio
-  back-adjusted. Returns of the held contract are exact; early price *levels* are not tradable
-  prices. The roll is charged as a round trip of statutory costs at the roll day's open; the
-  calendar-spread price at which a real roll would execute is not modelled.
-* **One static lot size per futures contract** (current NSE lot sizes). Historical lot sizes
-  differed (see the observed lot-size table in RESULTS.md); since positions are sized by notional
-  this changes rounding granularity, not exposure.
+* **Futures continuous series.** Front month, rolled when fewer than 3 weekdays remain to
+  expiry (exchange holidays are not in the weekday count). Execution, sizing, costs and margin
+  use the traded prices of the active contract; a roll is two real trades at the roll day's
+  open (old contract out, new contract in). Signals use a *forward* ratio-adjusted series, so no
+  signal depends on a roll that has not happened yet. A real roll is usually executed as a
+  calendar spread; here the two legs are filled at each contract's open with slippage on both.
+  If a position is also exited on a roll day, it pays the roll round trip and the exit
+  (slightly conservative).
+* **One static lot size per futures contract for order rounding** (the lot in force on the
+  last fetched day: NIFTY 65, BANKNIFTY 30). Historical lots differed (observed: NIFTY 25/75/65,
+  BANKNIFTY 15/30/35 since July 2024; the legacy bhavcopy has no lot column). Positions are
+  sized by notional, so this changes rounding granularity, not exposure. The participation cap
+  uses the lot in force on each day when the data has it, else the static lot.
 * **Bhavcopy gaps.** Any day NSE refused to serve after retries is listed in RESULTS.md and
   skipped (the continuous series simply has no bar that day).
 
@@ -37,19 +43,30 @@
   approximated by the earliest schedule; one exchange-charge figure is flagged unverified.
 * Brokerage models a discount broker (₹0 equity delivery; min(₹20, 0.03%) per F&O order).
 * Slippage default: 5 bps per fill; a square-root impact model is available. Neither is
-  calibrated to Indian market microstructure data.
+  calibrated to Indian market microstructure data. The participation cap (10% by default) and
+  the impact model use the *previous* session's volume, since a day's volume is unknown at its
+  open.
 * No borrowing costs, no interest on idle cash, no margin interest, no short-selling of cash
   equities (by design: not generally available overnight in India).
+* **Futures collateral earns nothing.** A futures account keeps most of its capital in cash or
+  liquid funds earning the money-market rate; the futures price embeds that rate as cost of
+  carry. Because the engine credits 0% on cash, absolute futures returns are understated by
+  roughly the carry (measured spot-vs-futures gap in RESULTS.md). Futures strategies should be
+  compared with the futures buy-and-hold benchmark, which shares the same accounting.
 * Futures margin is a constraint (12% of notional, static), not a cash flow; no SPAN/exposure
   margin model, no mark-to-market cash settlement timing.
 
 ## Research methodology
 
-* In-sample/out-of-sample splits are fixed dates chosen before results were seen, but the
-  author did see full-period results of the reference strategies while building the engine;
-  the reference strategies are textbook ideas with textbook default parameters to limit this.
+* In-sample/out-of-sample splits are fixed dates chosen before results were seen, but
+  full-period results of the reference strategies were seen while building the engine (during
+  development smoke tests); the reference strategies are textbook ideas with textbook default
+  parameters to limit this. Every reported strategy and benchmark is scored from a common
+  "live" date after the longest warm-up (equities 2016-04-01, futures 2020-04-01).
 * The deflated Sharpe ratio uses the variance of trial Sharpes within each sweep as the noise
-  dispersion and assumes trials are independent; correlated trials make it conservative.
+  dispersion and treats the trials as independent. Grid trials are correlated: that overstates
+  the number of independent trials (conservative) but also shrinks the cross-trial variance
+  (anti-conservative), so the net direction of the error is not known.
 * The capacity figure is a linear extrapolation of participation in daily volume.
 * Sharpe ratios use a zero risk-free rate; Indian T-bill yields were ~4-7% over the sample, so
   excess-return Sharpe ratios would be lower.

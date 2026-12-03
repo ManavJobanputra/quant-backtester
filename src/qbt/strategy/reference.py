@@ -214,8 +214,9 @@ class IndexFuturesTrend(Strategy):
     Rationale: index-level time-series momentum is one of the most robust
     documented effects across markets; futures make the short side cheap and
     possible (unlike Indian cash equities). Positions are taken in the
-    back-adjusted front-month continuous contract built from NSE F&O bhavcopy;
-    roll costs are charged on every roll.
+    front-month continuous contract built from NSE F&O bhavcopy (signals on the forward-
+    adjusted series, execution at the traded contract prices); every roll is two
+    real trades with costs.
     """
 
     name = "index_futures_trend"
