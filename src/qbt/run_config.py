@@ -28,6 +28,34 @@ class ExecutionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     latency_bars: int = Field(1, ge=1)
     max_participation: float | None = Field(0.1, gt=0, le=1)
+    #: "through": a limit fills only if the bar trades at least one tick beyond it;
+    #: "touch": the optimistic rule (fills when the bar reaches the limit).
+    limit_fill: Literal["through", "touch"] = "through"
+    tick_size: float = Field(0.05, gt=0)
+    #: Extra cap for limit fills as a fraction of the previous bar's volume.
+    limit_participation: float | None = Field(None, gt=0, le=1)
+    #: Do not match orders on NSE Muhurat sessions (qbt.data.calendar).
+    skip_special_sessions: bool = True
+
+
+class FinancingConfig(BaseModel):
+    """Risk-free rate, interest on cash and futures margin policy.
+
+    ``risk_free``: ``"auto"`` uses the stored Indian 3-month rate series when it exists
+    (else 0 and the metrics say so); ``"series"`` requires it; ``"constant"`` uses
+    ``rf_constant`` (annual); ``"zero"`` uses 0. The same daily rate is subtracted in
+    Sharpe-type metrics and, if ``credit_interest``, credited on cash (including cash
+    posted as futures margin).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    risk_free: Literal["auto", "series", "constant", "zero"] = "auto"
+    rf_constant: float = Field(0.0, ge=-0.05, le=0.5)
+    rf_series: str = "IN_3M"
+    credit_interest: bool = True
+    #: Futures maintenance margin as a multiple of initial margin (1.0: the full initial
+    #: margin must be covered by equity at every close, as under SEBI's peak-margin rules).
+    maintenance_ratio: float = Field(1.0, gt=0, le=1.0)
 
 
 class RiskConfig(BaseModel):
@@ -55,6 +83,7 @@ class BacktestConfig(BaseModel):
     slippage: SlippageConfig = Field(default_factory=SlippageConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
+    financing: FinancingConfig = Field(default_factory=FinancingConfig)
     min_trade_frac: float = Field(0.005, ge=0, lt=1)
     seed: int = 42
     strict_validation: bool = False

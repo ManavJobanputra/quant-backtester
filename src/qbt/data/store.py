@@ -59,6 +59,29 @@ class LocalStore:
     ) -> dict[str, pd.DataFrame]:
         return {s: self.load(s, start, end) for s in symbols}
 
+    # -- risk-free rate series (daily simple returns; see qbt.data.rates) ----------
+    def rates_path(self, name: str) -> Path:
+        return self.root / "processed" / "rates" / f"{safe_name(name)}.parquet"
+
+    def save_rates(self, name: str, rf_daily: pd.Series) -> Path:
+        p = self.rates_path(name)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rf_daily.rename("rf_daily").to_frame().to_parquet(p)
+        return p
+
+    def has_rates(self, name: str) -> bool:
+        return self.rates_path(name).exists()
+
+    def load_rates(self, name: str) -> pd.Series:
+        p = self.rates_path(name)
+        if not p.exists():
+            raise FileNotFoundError(
+                f"no risk-free series {name!r} at {p}; run scripts/fetch_data.py"
+            )
+        s = pd.read_parquet(p)["rf_daily"].astype(float)
+        s.index = pd.DatetimeIndex(s.index)
+        return s.sort_index()
+
     def symbols(self) -> list[str]:
         if not self.daily_dir.exists():
             return []

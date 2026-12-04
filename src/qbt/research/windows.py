@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-from qbt.analytics.metrics import compute_metrics
+from qbt.analytics.metrics import RiskFree, compute_metrics, excess_returns
 from qbt.run_config import BacktestConfig
 from qbt.runner import BacktestResult, run_backtest
 from qbt.strategy import get_strategy
@@ -28,6 +28,11 @@ class WindowResult:
     metrics: dict[str, Any]
     returns: pd.Series
     result: BacktestResult
+
+    @property
+    def excess_returns(self) -> pd.Series:
+        """In-window returns minus the run's daily risk-free rate."""
+        return excess_returns(self.returns, self.result.rf_daily)
 
 
 def _slice_frames(
@@ -48,6 +53,7 @@ def evaluate_window(
     end: str | pd.Timestamp,
     *,
     warmup_bars: int | None = None,
+    rf: RiskFree | None = None,
 ) -> WindowResult:
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     if warmup_bars is None:
@@ -56,7 +62,7 @@ def evaluate_window(
     pos = int(calendar.searchsorted(start))
     first = calendar[max(0, pos - warmup_bars)]
     cfg = config.model_copy(update={"start": None, "end": None})
-    res = run_backtest(cfg, frames=_slice_frames(frames, first, end))
+    res = run_backtest(cfg, frames=_slice_frames(frames, first, end), rf=rf)
     full = res.equity_curve
     first_in = int(full.index.searchsorted(start))
     last_in = int(full.index.searchsorted(end, side="right"))
@@ -69,7 +75,8 @@ def evaluate_window(
     if base < first_in:  # the base row's trading belongs to the previous window
         first_ts = curve.index[0]
         curve.loc[first_ts, ["traded_notional", "costs"]] = 0.0
-    metrics = compute_metrics(curve)
+    metrics = compute_metrics(curve, rf=res.rf_daily)
+    metrics["rf_source"] = res.rf_source
     metrics["start"] = str(full.index[first_in].date())
     metrics["bars"] = last_in - first_in
     in_window = res.trades[res.trades["exit_time"] >= start] if len(res.trades) else res.trades

@@ -5,9 +5,15 @@ records ``n_trials`` and reports, for the winner:
 
 * the Probabilistic Sharpe Ratio against 0,
 * the Deflated Sharpe Ratio (PSR against the expected max Sharpe of N skill-less
-  trials, using the dispersion of the trial Sharpes),
+  trials, using the dispersion of the trial Sharpes) under the *raw* trial count and
+  under the *effective* number of independent trials (eigenvalues of the trial-return
+  correlation matrix - grid neighbours are highly correlated),
+* the same deflation applied to the winner's *active* return against a benchmark, when
+  one is given (the question that matters on a survivorship-biased universe),
 * a stationary-bootstrap 95% CI of its annualised Sharpe,
 * a plain-language warning when the evidence is weak.
+
+All Sharpe ratios are of returns in excess of the run's risk-free rate.
 """
 
 from __future__ import annotations
@@ -21,9 +27,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from qbt.analytics.metrics import RiskFree
 from qbt.analytics.stats import (
     bootstrap_sharpe_ci,
     deflated_sharpe_ratio,
+    effective_trials,
     expected_max_sharpe,
     probabilistic_sharpe_ratio,
 )
@@ -51,17 +59,25 @@ class SweepResult:
     expected_max_sharpe_annual: float
     sharpe_ci: tuple[float, float]
     warning: str | None
+    n_effective: float = float("nan")
+    dsr_effective: float = float("nan")
+    expected_max_sharpe_effective_annual: float = float("nan")
+    active: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
             "n_trials": self.n_trials,
             "n_valid_trials": int(self.trials["sharpe"].notna().sum()),
+            "n_effective_trials": self.n_effective,
             "best_params": self.best_params,
             "best_sharpe": self.best_sharpe,
             "psr": self.psr,
             "dsr": self.dsr,
+            "dsr_effective": self.dsr_effective,
             "expected_max_sharpe_of_noise": self.expected_max_sharpe_annual,
+            "expected_max_sharpe_of_noise_effective": self.expected_max_sharpe_effective_annual,
             "sharpe_ci_95": list(self.sharpe_ci),
+            "active_vs_benchmark": self.active,
             "warning": self.warning,
         }
 
@@ -75,11 +91,14 @@ def run_sweep(
     *,
     param_target: str = "params",
     seed: int = 0,
+    rf: RiskFree | None = None,
+    benchmark: pd.Series | None = None,
 ) -> SweepResult:
-    """Evaluate every grid point on ``[start, end]``; select by Sharpe.
+    """Evaluate every grid point on ``[start, end]``; select by (excess) Sharpe.
 
     ``param_target="params"`` sweeps strategy params; ``"sizer_params"`` sweeps sizing.
     Invalid combinations (e.g. fast >= slow) still count as trials - they were tried.
+    ``benchmark`` (daily returns) adds an active-return deflation of the winner.
     """
     rows: list[dict[str, Any]] = []
     returns: dict[int, pd.Series] = {}
@@ -88,7 +107,7 @@ def run_sweep(
         row: dict[str, Any] = {"trial": k, **{f"p_{n}": v for n, v in p.items()}}
         try:
             cfg = base.model_copy(update={param_target: merged})
-            w = evaluate_window(cfg, frames, start, end)
+            w = evaluate_window(cfg, frames, start, end, rf=rf)
             row.update(
                 sharpe=w.metrics["sharpe"],
                 cagr=w.metrics["cagr"],
@@ -96,7 +115,7 @@ def run_sweep(
                 turnover=w.metrics["annual_turnover"],
                 error=None,
             )
-            returns[k] = w.returns
+            returns[k] = w.excess_returns
         except Exception as exc:  # invalid params are still a trial
             row.update(
                 sharpe=math.nan,
@@ -120,7 +139,15 @@ def run_sweep(
     dsr = deflated_sharpe_ratio(r, n, daily_srs)
     var = float(np.var(daily_srs, ddof=1)) if len(daily_srs) > 1 else 0.0
     emax = expected_max_sharpe(n, var) * math.sqrt(PERIODS)
+    mat = pd.DataFrame(returns).dropna()
+    n_eff = effective_trials(mat.to_numpy()) if mat.shape[1] > 1 else float(mat.shape[1])
+    n_eff = max(n_eff, 1.0)
+    dsr_eff = deflated_sharpe_ratio(r, n_eff, daily_srs)
+    emax_eff = expected_max_sharpe(n_eff, var) * math.sqrt(PERIODS)
     ci = bootstrap_sharpe_ci(r, n_boot=1000, seed=seed)
+    active = None
+    if benchmark is not None:
+        active = _active_deflation(returns, best_k, benchmark, n, n_eff)
     warning = None
     if not (dsr >= 0.95):
         warning = (
@@ -128,7 +155,56 @@ def run_sweep(
             "the in-sample winner is not distinguishable from the best of "
             f"{n} skill-less trials."
         )
-    return SweepResult(trials, n, best_params, float(best["sharpe"]), psr, dsr, emax, ci, warning)
+    elif active is not None and not (active["dsr_effective"] >= 0.95):
+        warning = (
+            f"Absolute DSR is {dsr:.2f}, but against the benchmark the winner's active-return "
+            f"DSR is {active['dsr_effective']:.2f} (< 0.95): its edge over the benchmark is "
+            "not distinguishable from selection noise."
+        )
+    return SweepResult(
+        trials,
+        n,
+        best_params,
+        float(best["sharpe"]),
+        psr,
+        dsr,
+        emax,
+        ci,
+        warning,
+        n_eff,
+        dsr_eff,
+        emax_eff,
+        active,
+    )
+
+
+def _active_deflation(
+    returns: Mapping[int, pd.Series],
+    best_k: int,
+    benchmark: pd.Series,
+    n: int,
+    n_eff: float,
+) -> dict[str, Any]:
+    """Information ratio of every trial vs the benchmark, and DSR of the winner's active
+    return (the benchmark's risk-free component cancels in the difference)."""
+    bench = benchmark.copy()
+    bench.index = pd.DatetimeIndex(bench.index)
+    actives = {k: (r - bench.reindex(r.index)).dropna() for k, r in returns.items()}
+    irs = np.array(
+        [
+            a.mean() / a.std(ddof=1) if len(a) > 2 and a.std(ddof=1) > 0 else np.nan
+            for a in actives.values()
+        ]
+    )
+    a = actives[best_k].to_numpy()
+    finite = irs[np.isfinite(irs)]
+    return {
+        "best_information_ratio": float(irs[list(actives).index(best_k)] * math.sqrt(PERIODS)),
+        "psr_active": probabilistic_sharpe_ratio(a),
+        "dsr_active": deflated_sharpe_ratio(a, n, finite),
+        "dsr_effective": deflated_sharpe_ratio(a, n_eff, finite),
+        "n_trials_beating_benchmark": int((finite > 0).sum()),
+    }
 
 
 def _py(x: Any) -> Any:

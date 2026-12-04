@@ -11,6 +11,10 @@ Rules
 ``nan_price``             (hard)  any of OHLC is NaN
 ``ohlc_inconsistent``     (hard)  high < max(open, close) or low > min(open, close) or low > high
 ``negative_volume``       (hard)  volume < 0
+``stale_no_trade``        (hard)  volume == 0 and open == high == low == close: no trade printed.
+                                  Yahoo fills exchange holidays and missing days with such
+                                  flat bars (e.g. 2026-01-15, a holiday; 2025-03-18, a normal
+                                  session missing from the source). They are not prices.
 ``missing_session``       (soft)  calendar session with no bar
 ``extra_session``         (soft)  bar on a non-session day (weekend/holiday)
 ``outlier_return``        (soft)  |log return| above ``max_abs_log_return``
@@ -31,8 +35,19 @@ HARD_RULES = frozenset(
         "nan_price",
         "ohlc_inconsistent",
         "negative_volume",
+        "stale_no_trade",
     }
 )
+
+
+def _stale_no_trade(df: pd.DataFrame) -> np.ndarray:
+    if "volume" not in df.columns or df.empty:
+        return np.zeros(len(df), dtype=bool)
+    o, h, lo, c = (df[k].astype(float).to_numpy() for k in ("open", "high", "low", "close"))
+    v = df["volume"].astype(float).to_numpy()
+    with np.errstate(invalid="ignore"):
+        out: np.ndarray = (v == 0) & (o == h) & (h == lo) & (lo == c)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +129,8 @@ def validate_ohlcv(
     if "volume" in df.columns:
         for ts in idx[(df["volume"].astype(float) < 0).to_numpy()]:
             issues.append(Issue("negative_volume", symbol, _ts(ts), "volume < 0"))
+        for ts in idx[_stale_no_trade(df)]:
+            issues.append(Issue("stale_no_trade", symbol, _ts(ts), "flat bar with zero volume"))
 
     if len(df) > 1:
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -160,6 +177,7 @@ def clean_ohlcv(
     good &= (h >= np.maximum(o, c) - 1e-9) & (lo <= np.minimum(o, c) + 1e-9)
     if "volume" in out.columns:
         good &= ~(out["volume"].astype(float) < 0)
+        good &= ~_stale_no_trade(out)
     return out[good], rep
 
 

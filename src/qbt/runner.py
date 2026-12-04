@@ -16,8 +16,9 @@ from typing import Any
 
 import pandas as pd
 
-from qbt.analytics.metrics import compute_metrics
+from qbt.analytics.metrics import RiskFree, compute_metrics, rf_daily_for
 from qbt.analytics.trades import round_trips
+from qbt.data.calendar import nse_no_trade_sessions
 from qbt.data.handler import DataHandler
 from qbt.data.store import LocalStore, resolve_symbols, snapshot_hash
 from qbt.data.validation import clean_ohlcv
@@ -48,6 +49,9 @@ class BacktestResult:
     engine_runtime_s: float
     symbols: list[str]
     event_counts: dict[str, int] = field(default_factory=dict)
+    #: daily risk-free return on each bar of ``equity_curve`` (zeros when rf = 0)
+    rf_daily: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
+    rf_source: str = "zero"
 
     @property
     def returns(self) -> pd.Series:
@@ -123,6 +127,29 @@ def result_hash(curve: pd.DataFrame, fills: pd.DataFrame) -> str:
     return h.hexdigest()
 
 
+def resolve_risk_free(
+    config: BacktestConfig, store: LocalStore | None, rf: RiskFree | None = None
+) -> tuple[RiskFree, str]:
+    """The risk-free input for a run and a label saying where it came from.
+
+    An explicit ``rf`` (daily series or constant annual rate) wins. Otherwise
+    ``config.financing.risk_free`` decides; ``"auto"`` falls back to 0 when no series is
+    stored, and the label says so (it is reported with the metrics).
+    """
+    fin = config.financing
+    if rf is not None:
+        return rf, "given"
+    if fin.risk_free == "zero":
+        return 0.0, "zero"
+    if fin.risk_free == "constant":
+        return fin.rf_constant, f"constant {fin.rf_constant:.4%}"
+    if store is not None and store.has_rates(fin.rf_series):
+        return store.load_rates(fin.rf_series), f"series {fin.rf_series}"
+    if fin.risk_free == "series":
+        raise ValueError(f"risk-free series {fin.rf_series!r} not in the store")
+    return 0.0, "zero (no stored series)"
+
+
 def load_frames(config: BacktestConfig, store: LocalStore) -> dict[str, pd.DataFrame]:
     symbols = resolve_symbols(config.symbols)
     start = str(config.start) if config.start else None
@@ -138,8 +165,10 @@ def run_backtest(
     progress: Callable[[float], None] | None = None,
     cost_model: CostModel | None = None,
     record_events: bool = False,
+    rf: RiskFree | None = None,
 ) -> BacktestResult:
     t0 = time.perf_counter()
+    rf_in, rf_label = resolve_risk_free(config, store, rf)
     if frames is None:
         if store is None:
             raise ValueError("provide frames or a store")
@@ -166,6 +195,10 @@ def run_backtest(
         if not cleaned:
             raise ValueError("no data in the requested range")
         data_hash = snapshot_hash(cleaned)
+        handler = DataHandler(cleaned)
+        rf_series = rf_daily_for(handler.index, rf_in)
+        if not isinstance(rf_in, int | float) or rf_in != 0:
+            data_hash = snapshot_hash({**cleaned, "__rf__": rf_series.to_frame("rf")})
         if cost_model is None:
             cost_model = (
                 IndianCostModel(scale=config.costs.scale)
@@ -186,25 +219,35 @@ def run_backtest(
         sizer_params = config.sizer_params or (
             strategy_cls.default_sizer_params if config.sizer is None else {}
         )
+        ex, fin = config.execution, config.financing
         engine = Engine(
-            DataHandler(cleaned),
+            handler,
             strategy,
             make_sizer(sizer_name, **sizer_params),
             initial_cash=config.initial_capital,
             cost_model=cost_model,
             slippage=slip,
             risk=RiskLimits(**config.risk.model_dump()),
-            latency_bars=config.execution.latency_bars,
-            max_participation=config.execution.max_participation,
+            latency_bars=ex.latency_bars,
+            max_participation=ex.max_participation,
             min_trade_frac=config.min_trade_frac,
             progress=progress,
             record_events=record_events,
+            limit_fill=ex.limit_fill,
+            tick_size=ex.tick_size,
+            limit_participation=ex.limit_participation,
+            no_trade_sessions=nse_no_trade_sessions() if ex.skip_special_sessions else (),
+            cash_rate=rf_series if fin.credit_interest else None,
+            maintenance_ratio=fin.maintenance_ratio,
         )
         res = engine.run()
         curve = res.equity_curve
         bar_of = {ts: i for i, ts in enumerate(curve.index)}
         trades = round_trips(res.fills, bar_of)
-        metrics = compute_metrics(curve, trades)
+        metrics = compute_metrics(curve, trades, rf=rf_series)
+        metrics["rf_source"] = rf_label
+        metrics["interest_income"] = res.total_interest
+        metrics["n_margin_calls"] = len(res.margin_calls)
         metrics["n_orders"] = len(res.orders)
         metrics["n_fills"] = sum(1 for f in res.fills if not f.is_roll)
         metrics["n_rejected"] = sum(1 for o in res.orders if o.status.value == "REJECTED")
@@ -223,6 +266,8 @@ def run_backtest(
             engine_runtime_s=res.runtime_s,
             symbols=sorted(cleaned),
             event_counts=res.event_counts,
+            rf_daily=rf_series,
+            rf_source=rf_label,
         )
         log.info(
             "backtest finished",

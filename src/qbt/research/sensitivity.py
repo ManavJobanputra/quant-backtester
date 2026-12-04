@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from qbt.analytics.metrics import RiskFree
 from qbt.research.windows import evaluate_window
 from qbt.run_config import BacktestConfig, CostConfig, SlippageConfig
 from qbt.runner import run_backtest
@@ -19,6 +20,7 @@ def cost_sensitivity(
     slippage_bps: Sequence[float] = (0.0, 5.0, 10.0, 20.0, 50.0),
     cost_scales: Sequence[float] = (1.0, 2.0),
     window: tuple[str, str] | None = None,
+    rf: RiskFree | None = None,
 ) -> list[dict[str, Any]]:
     """Rows of (scenario, Sharpe, CAGR, costs) for costs off/on, cost multipliers and
     fixed-bps slippage levels. The first row is the frictionless (costs off, no
@@ -65,13 +67,14 @@ def cost_sensitivity(
     rows = []
     for name, cfg in scenarios:
         if window is not None:
-            m = evaluate_window(cfg, frames, window[0], window[1]).metrics
+            m = evaluate_window(cfg, frames, window[0], window[1], rf=rf).metrics
         else:
-            m = run_backtest(cfg, frames=frames).metrics
+            m = run_backtest(cfg, frames=frames, rf=rf).metrics
         rows.append(
             {
                 "scenario": name,
                 "sharpe": m["sharpe"],
+                "sharpe_rf0": m["sharpe_rf0"],
                 "cagr": m["cagr"],
                 "max_drawdown": m["max_drawdown"],
                 "total_costs": m["total_costs"],

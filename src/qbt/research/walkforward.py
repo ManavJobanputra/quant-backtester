@@ -19,7 +19,7 @@ from typing import Any
 
 import pandas as pd
 
-from qbt.analytics.metrics import compute_metrics
+from qbt.analytics.metrics import RiskFree, compute_metrics
 from qbt.research.sweep import run_sweep
 from qbt.research.windows import evaluate_window
 from qbt.run_config import BacktestConfig
@@ -108,7 +108,15 @@ def walk_forward(
     test_years: int = 1,
     expanding: bool = True,
     data_start: str | pd.Timestamp | None = None,
+    rf: RiskFree | None = None,
 ) -> WalkForwardResult:
+    """Re-select parameters on each training window, evaluate them on the next test window.
+
+    Selection in a fold only ever runs the engine on data up to ``train_end`` (the window
+    is sliced before the engine sees it); ``tests/regression/test_oos_leakage.py`` checks
+    that changing data after ``train_end`` cannot change the chosen parameters.
+    Stitched OOS metrics are computed on returns in excess of ``rf``.
+    """
     calendar = pd.DatetimeIndex(sorted(set().union(*(f.index for f in frames.values()))))
     if data_start is not None:
         calendar = calendar[calendar >= pd.Timestamp(data_start)]
@@ -119,12 +127,13 @@ def walk_forward(
         raise ValueError("not enough data for a single fold")
     folds: list[Fold] = []
     pieces: list[pd.Series] = []
+    rf_pieces: list[pd.Series] = []
     notes: list[str] = []
     for tr_s, tr_e, te_s, te_e in folds_spec:
-        sw = run_sweep(base, grid, frames, tr_s, tr_e)
+        sw = run_sweep(base, grid, frames, tr_s, tr_e, rf=rf)
         cfg = base.model_copy(update={"params": {**base.params, **sw.best_params}})
         try:
-            oos = evaluate_window(cfg, frames, te_s, te_e)
+            oos = evaluate_window(cfg, frames, te_s, te_e, rf=rf)
         except ValueError:
             notes.append(f"skipped stub fold {te_s.date()}..{te_e.date()} (too few bars)")
             continue
@@ -143,6 +152,7 @@ def walk_forward(
             )
         )
         pieces.append(oos.returns)
+        rf_pieces.append(oos.result.rf_daily.reindex(oos.returns.index))
     if not folds:
         raise ValueError("no usable fold")
     oos_ret = pd.concat(pieces).sort_index()
@@ -153,7 +163,9 @@ def walk_forward(
     curve = pd.DataFrame(
         {"equity": equity, "gross_exposure": 1.0, "traded_notional": 0.0, "costs": 0.0}
     )
-    oos_metrics = compute_metrics(curve)
+    rf_oos = pd.concat(rf_pieces).sort_index()
+    rf_oos = rf_oos[~rf_oos.index.duplicated(keep="first")].fillna(0.0)
+    oos_metrics = compute_metrics(curve, rf=rf_oos)
     oos_metrics["start"] = str(oos_ret.index[0].date())
     oos_metrics.pop("annual_turnover", None)
     oos_metrics.pop("total_costs", None)
