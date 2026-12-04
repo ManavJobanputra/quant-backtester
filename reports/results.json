@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-04T11:15:04+00:00",
-  "git_commit": "118535d",
+  "generated_at_utc": "2026-12-04T11:32:01+00:00",
+  "git_commit": "7aaaff6",
   "machine": {
     "platform": "macOS-27.0.1-arm64-arm-64bit",
     "machine": "arm64",
@@ -856,7 +856,7 @@
       ],
       "result_hash": "8c31aa1e6638764b8c10314bf1bfbd57d56756a418dc4a64d7412e11fc0d9b51",
       "data_hash": "2cb1bf38530e1a05be75d3213ec0f21cb7afca35f532f1df88165ed34887b18a",
-      "engine_runtime_s": 3.5273750000051223,
+      "engine_runtime_s": 4.387665499991272,
       "costs_breakdown": {
         "brokerage": 0.0,
         "stt": 1311521.0555978618,
@@ -1081,21 +1081,22 @@
         "best_sharpe": 1.1541867039552587,
         "psr": 0.994897663943306,
         "dsr": 0.9888433215641252,
-        "dsr_effective": 0.9958771332413603,
+        "dsr_effective": 0.994897663943306,
         "expected_max_sharpe_of_noise": 0.12752440577240085,
-        "expected_max_sharpe_of_noise_effective": -0.03280971536250666,
+        "expected_max_sharpe_of_noise_effective": 0.0,
         "sharpe_ci_95": [
           0.20767498187549133,
           2.3168960214131795
         ],
         "active_vs_benchmark": {
+          "n_effective_trials_active": 1.7646064114542885,
           "best_information_ratio": 0.21536819561603177,
           "psr_active": 0.6948293720837678,
           "dsr_active": 0.411253671710656,
-          "dsr_effective": 0.7575388112684214,
+          "dsr_effective": 0.6246623073293002,
           "n_trials_beating_benchmark": 1
         },
-        "warning": "Absolute DSR is 0.99, but against the benchmark the winner's active-return DSR is 0.76 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.",
+        "warning": "Absolute DSR is 0.99, but against the benchmark the winner's active-return DSR is 0.62 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.",
         "trials": [
           {
             "trial": 0,
@@ -1361,7 +1362,7 @@
       ],
       "result_hash": "b6984ee80ba98e9ea54a7be9267cf028d676ed7824f6b0156fe894432b4bfe22",
       "data_hash": "fc39a3f91cd0015f0f73d7d25441c210c186fcef560ee045180aed792b0ff52b",
-      "engine_runtime_s": 2.3046792919631116,
+      "engine_runtime_s": 2.3091115829884075,
       "costs_breakdown": {
         "brokerage": 0.0,
         "stt": 2739032.6697938973,
@@ -1590,21 +1591,22 @@
         "best_sharpe": 1.1043761986830878,
         "psr": 0.9937205946997196,
         "dsr": 0.9822231989381851,
-        "dsr_effective": 0.9940293131045116,
+        "dsr_effective": 0.9937205946997196,
         "expected_max_sharpe_of_noise": 0.1743455174890496,
-        "expected_max_sharpe_of_noise_effective": -0.007889409450718667,
+        "expected_max_sharpe_of_noise_effective": 0.0,
         "sharpe_ci_95": [
           0.1836214687291347,
           2.140013523529085
         ],
         "active_vs_benchmark": {
+          "n_effective_trials_active": 2.6116690644025664,
           "best_information_ratio": 0.5349176857843848,
           "psr_active": 0.8977371191307397,
           "dsr_active": 0.6489637030536269,
-          "dsr_effective": 0.9047101687211911,
+          "dsr_effective": 0.8081100218394599,
           "n_trials_beating_benchmark": 10
         },
-        "warning": "Absolute DSR is 0.98, but against the benchmark the winner's active-return DSR is 0.90 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.",
+        "warning": "Absolute DSR is 0.98, but against the benchmark the winner's active-return DSR is 0.81 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.",
         "trials": [
           {
             "trial": 0,
@@ -1909,7 +1911,7 @@
       ],
       "result_hash": "12fd1120d4349acf611032cc232037ada72d73c39ec1d22ffec9c4c4f5e53d37",
       "data_hash": "ceb11c683aa019947951de2b5c47fb337fe898e0c71463a88f1ab60e7701fa8b",
-      "engine_runtime_s": 3.707718833000399,
+      "engine_runtime_s": 3.6122497920296155,
       "costs_breakdown": {
         "brokerage": 0.0,
         "stt": 4699702.397873097,
@@ -2142,10 +2144,11 @@
           1.3323330753796052
         ],
         "active_vs_benchmark": {
+          "n_effective_trials_active": 1.8302387574757808,
           "best_information_ratio": -1.4684619693933334,
           "psr_active": 0.00026216906095832826,
           "dsr_active": 1.8056484054618238e-06,
-          "dsr_effective": 0.00016264872204246883,
+          "dsr_effective": 7.213874941691678e-05,
           "n_trials_beating_benchmark": 0
         },
         "warning": "Best of 9 trials has deflated Sharpe probability 0.50 (< 0.95): the in-sample winner is not distinguishable from the best of 9 skill-less trials.",
@@ -2415,7 +2418,7 @@
       ],
       "result_hash": "a26ca23fbbbd56c8e306b27b4654d5690b87112ced90439030b55d0df218d2c3",
       "data_hash": "43a4dba38b228963b3a4b655a5019ef7cd23e6e41e255b20f28c754bf68f7f4e",
-      "engine_runtime_s": 0.4097495829919353,
+      "engine_runtime_s": 0.4048935419996269,
       "costs_breakdown": {
         "brokerage": 9520.0,
         "stt": 169759.7770752875,
@@ -2585,18 +2588,19 @@
         "best_sharpe": 0.22352232416209578,
         "psr": 0.6429811716113878,
         "dsr": 0.5237192193285884,
-        "dsr_effective": 0.6465090024289436,
+        "dsr_effective": 0.6429811716113878,
         "expected_max_sharpe_of_noise": 0.1872340877964937,
-        "expected_max_sharpe_of_noise_effective": -0.005778766951149784,
+        "expected_max_sharpe_of_noise_effective": 0.0,
         "sharpe_ci_95": [
           -0.8425315126713,
           1.414476022564473
         ],
         "active_vs_benchmark": {
+          "n_effective_trials_active": 1.1109809288513646,
           "best_information_ratio": -0.7326307874819588,
           "psr_active": 0.11060106256954882,
           "dsr_active": 0.07267142933579679,
-          "dsr_effective": 0.11196362315140107,
+          "dsr_effective": 0.11060106256954882,
           "n_trials_beating_benchmark": 0
         },
         "warning": "Best of 9 trials has deflated Sharpe probability 0.52 (< 0.95): the in-sample winner is not distinguishable from the best of 9 skill-less trials.",
@@ -2865,7 +2869,7 @@
       ],
       "result_hash": "2d6dffd2b5e68d393c3b695fe277441b8f9cc471ad0f7a9c8d87da6e9d178bba",
       "data_hash": "56a2ce6a2343a7f2079740af4592589da56e00dea4e6db0ea376e81cbd703274",
-      "engine_runtime_s": 2.5741312080062926,
+      "engine_runtime_s": 2.5868052080040798,
       "costs_breakdown": {
         "brokerage": 0.0,
         "stt": 72495.19069209065,
@@ -3035,7 +3039,7 @@
       ],
       "result_hash": "47126e1a5a8bf87ced1c0f6593e3ae55b2c0314e5a67007f56b9f374592d7055",
       "data_hash": "148b7d099901c9d629bdc79de637f0834321cf26626ad331171e7b4c93bb1aad",
-      "engine_runtime_s": 0.09396779199596494,
+      "engine_runtime_s": 0.09443470800761133,
       "costs_breakdown": {
         "brokerage": 0.0,
         "stt": 2.658118884704285,
@@ -3205,7 +3209,7 @@
       ],
       "result_hash": "e06ee706797bf3e968cfbbdff7283d299240235035109e66704e7a24ef5aa24a",
       "data_hash": "7442cf31471a0ccc5e89d63e7e4820bc91048c6cd62c3408541712df77f93d1b",
-      "engine_runtime_s": 0.09268187498673797,
+      "engine_runtime_s": 0.09235799999441952,
       "costs_breakdown": {
         "brokerage": 0.0,
         "stt": 0.0,
@@ -3376,7 +3380,7 @@
       ],
       "result_hash": "8af92b91ba558e20a27e20a11bc02e62b76a14cbc93f3fe76fe17eac04369512",
       "data_hash": "59a353c6d9efee5b798ec4a8a46656bccf94a0b59a0d523c8698de41e18531a7",
-      "engine_runtime_s": 0.058292249974329025,
+      "engine_runtime_s": 0.0584763340302743,
       "costs_breakdown": {
         "brokerage": 3200.0,
         "stt": 336072.6849848063,
@@ -3796,14 +3800,14 @@
     "bars": 2939,
     "instruments": 50,
     "repeats": 5,
-    "median_total_s": 3.1235277079977095,
-    "median_engine_s": 2.5156218750053085,
+    "median_total_s": 2.8977580000064336,
+    "median_engine_s": 2.402761416975409,
     "all_total_s": [
-      2.831439125002362,
-      4.555950790992938,
-      3.1235277079977095,
-      3.4668526659952477,
-      2.956026167026721
+      2.8327824589796364,
+      3.5694576670066454,
+      2.8652540830080397,
+      3.124995541991666,
+      2.8977580000064336
     ],
     "events": {
       "MARKET": 2939,
@@ -3812,5 +3816,5 @@
       "FILL": 1037
     }
   },
-  "script_runtime_s": 344.3428378329845
+  "script_runtime_s": 343.64020725002047
 }

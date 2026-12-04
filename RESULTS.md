@@ -1,6 +1,6 @@
 # Results
 
-> **Generated** by `scripts/make_report.py` from `reports/results.json`, which was written by `scripts/run_reference_backtests.py` at 2026-12-04T11:15:04+00:00 (git `118535d`) on Apple M1, 8 logical CPUs, 8.00 GB RAM, Python 3.12.16. Do not edit by hand.
+> **Generated** by `scripts/make_report.py` from `reports/results.json`, which was written by `scripts/run_reference_backtests.py` at 2026-12-04T11:32:01+00:00 (git `7aaaff6`) on Apple M1, 8 logical CPUs, 8.00 GB RAM, Python 3.12.16. Do not edit by hand.
 
 ## Read this first
 
@@ -113,17 +113,17 @@ Splits are fixed in advance: equities IS 2016-04-01 → 2021-12-31, OOS 2022-01-
 
 Each grid is evaluated **only on the in-sample window**; every attempted combination counts as a trial (invalid ones included). DSR = deflated Sharpe ratio (Bailey & López de Prado 2014): the probability that the winner's excess Sharpe beats the best Sharpe expected from N skill-less trials. 'Effective N' is the number of independent trials implied by the correlation of the trial returns (eigenvalue participation ratio); grid neighbours are highly correlated. 'Active DSR' applies the same deflation to the winner's return *over the benchmark*, which is what matters on a survivorship-biased universe: everything on it, the benchmark included, has a high absolute Sharpe.
 
-| strategy | trials | valid | IS-best params | IS-best Sharpe | E[max SR] of noise | PSR | DSR (raw N) | effective N | DSR (eff. N) | IS-best IR vs bench | active DSR (eff. N) | OOS Sharpe (IS-best) | OOS Sharpe (defaults) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `ma_crossover_nifty50` | 9 | 8 | `{"fast": 100, "slow": 300}` | 1.15 | 0.13 | 0.99 | 0.99 | 1.07 | 1.00 | 0.22 | 0.76 | 0.79 | 0.50 |
-| `xs_momentum_nifty50` | 12 | 12 | `{"lookback": 126, "rebalance_every": 63, "skip": 0}` | 1.10 | 0.17 | 0.99 | 0.98 | 1.23 | 0.99 | 0.53 | 0.90 | 0.50 | 0.81 |
-| `zscore_reversion_nifty50` | 9 | 9 | `{"entry_z": 2.0, "lookback": 10}` | 0.17 | 0.17 | 0.66 | 0.50 | 1.44 | 0.64 | -1.47 | 0.00 | 0.04 | -0.39 |
-| `index_futures_trend` | 9 | 9 | `{"fast": 10, "slow": 50}` | 0.22 | 0.19 | 0.64 | 0.52 | 1.25 | 0.65 | -0.73 | 0.11 | -0.23 | -0.58 |
+| strategy | trials | valid | IS-best params | IS-best Sharpe | E[max SR] of noise | PSR | DSR (raw N) | effective N | DSR (eff. N) | IS-best IR vs bench | active eff. N | active DSR (eff. N) | OOS Sharpe (IS-best) | OOS Sharpe (defaults) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `ma_crossover_nifty50` | 9 | 8 | `{"fast": 100, "slow": 300}` | 1.15 | 0.13 | 0.99 | 0.99 | 1.07 | 0.99 | 0.22 | 1.76 | 0.62 | 0.79 | 0.50 |
+| `xs_momentum_nifty50` | 12 | 12 | `{"lookback": 126, "rebalance_every": 63, "skip": 0}` | 1.10 | 0.17 | 0.99 | 0.98 | 1.23 | 0.99 | 0.53 | 2.61 | 0.81 | 0.50 | 0.81 |
+| `zscore_reversion_nifty50` | 9 | 9 | `{"entry_z": 2.0, "lookback": 10}` | 0.17 | 0.17 | 0.66 | 0.50 | 1.44 | 0.64 | -1.47 | 1.83 | 0.00 | 0.04 | -0.39 |
+| `index_futures_trend` | 9 | 9 | `{"fast": 10, "slow": 50}` | 0.22 | 0.19 | 0.64 | 0.52 | 1.25 | 0.64 | -0.73 | 1.11 | 0.11 | -0.23 | -0.58 |
 
 Warnings emitted by the sweep runner:
 
-* `ma_crossover_nifty50`: Absolute DSR is 0.99, but against the benchmark the winner's active-return DSR is 0.76 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.
-* `xs_momentum_nifty50`: Absolute DSR is 0.98, but against the benchmark the winner's active-return DSR is 0.90 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.
+* `ma_crossover_nifty50`: Absolute DSR is 0.99, but against the benchmark the winner's active-return DSR is 0.62 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.
+* `xs_momentum_nifty50`: Absolute DSR is 0.98, but against the benchmark the winner's active-return DSR is 0.81 (< 0.95): its edge over the benchmark is not distinguishable from selection noise.
 * `zscore_reversion_nifty50`: Best of 9 trials has deflated Sharpe probability 0.50 (< 0.95): the in-sample winner is not distinguishable from the best of 9 skill-less trials.
 * `index_futures_trend`: Best of 9 trials has deflated Sharpe probability 0.52 (< 0.95): the in-sample winner is not distinguishable from the best of 9 skill-less trials.
 
@@ -254,7 +254,7 @@ Crude linear extrapolation from daily volume; ignores intraday liquidity and imp
 
 ## Runtime
 
-xs_momentum on 50 NIFTY stocks, daily bars 2015-01-01..2026-11-30, data already in memory: 2939 bars × 50 instruments, 5 repeats. Median wall time 3.12 s (engine loop 2.52 s) on Apple M1. Events processed per run: MARKET 2,939, SIGNAL 128, ORDER 1,037, FILL 1,037.
+xs_momentum on 50 NIFTY stocks, daily bars 2015-01-01..2026-11-30, data already in memory: 2939 bars × 50 instruments, 5 repeats. Median wall time 2.90 s (engine loop 2.40 s) on Apple M1. Events processed per run: MARKET 2,939, SIGNAL 128, ORDER 1,037, FILL 1,037.
 
 ## Futures vs spot: cost of carry
 

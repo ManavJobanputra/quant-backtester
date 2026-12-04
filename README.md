@@ -95,7 +95,7 @@ strategies are textbook baselines that exercise the engine. **They are not claim
 
 _Beating `nifty50_etf_total_return` (the real index) with a strategy run on **today's** constituents is what survivorship bias alone produces: the passive equal-weight portfolio of the same stocks beats the ETF too. The same-universe and point-in-time comparisons are the ones that control for it._
 
-_Generated from `reports/results.json` (2026-12-04T11:15:04+00:00, Python 3.12.16). Costs on. Equity rows use current NIFTY 50 constituents (survivorship-biased); the point-in-time comparison, paired tests, sweeps, DSR, walk-forward and caveats are in [RESULTS.md](RESULTS.md)._
+_Generated from `reports/results.json` (2026-12-04T11:32:01+00:00, Python 3.12.16). Costs on. Equity rows use current NIFTY 50 constituents (survivorship-biased); the point-in-time comparison, paired tests, sweeps, DSR, walk-forward and caveats are in [RESULTS.md](RESULTS.md)._
 
 | strategy | period | CAGR (net) | Sharpe rf=0 | Sharpe (excess of rf) | OOS Sharpe (excess) | max DD | active return vs benchmark |
 |---|---|---|---|---|---|---|---|

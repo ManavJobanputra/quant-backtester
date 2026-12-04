@@ -44,3 +44,18 @@ Line numbers refer to `3e4d5ac` (before the fixes).
 * **Walk-forward and in-sample selection are leak-free by construction.** `research/windows.py:59` slices the data to `[first, end]` before the engine runs, so a training sweep cannot see bars after its window. A test that changes the future and checks the selected parameters is now added (`tests/regression/test_oos_leakage.py`).
 * **Dividend/split adjustment and signals.** Yahoo's `auto_adjust` rescales each stock's whole history before an event by a constant. All reference signals are scale-invariant within their window (ratios, z-scores, MA comparisons), so the adjustment changes no signal. It does change share counts (sized on adjusted prices), which is disclosed in LIMITATIONS.
 * **PSR / expected-max-Sharpe formulas** match Bailey & López de Prado (2012, 2014); a Monte Carlo test already checks the expected maximum.
+
+## Second review (of the improvement pass)
+
+A second independent, read-only reviewer was given the diff of this pass. All six findings
+were reproduced and fixed; each has a regression test that fails on the previous code (details
+in `docs/DECISIONS.md` → "Second independent review"):
+
+| # | Finding | Verdict | Effect on reported numbers |
+|---|---|---|---|
+| R1 | Effective-N DSR exceeded PSR for fractional N < ~1.37 | **Confirmed** | yes: `dsr_effective` regenerated |
+| R2 | Active DSR used the effective N of absolute, not active, returns | **Confirmed** | yes: active DSR regenerated |
+| R3 | Repeated margin calls ignored pending forced orders; a long could become a short | **Confirmed** | no (no margin calls in reference runs) |
+| R4 | Cancel-replace cancelled forced liquidations | **Confirmed** | no |
+| R5 | Same-bar futures margin not reserved before a later cash-funded buy | **Confirmed** | no (no mixed portfolios) |
+| R6 | `maintenance_ratio > 1` crashed the engine | **Confirmed** (nit) | no |
