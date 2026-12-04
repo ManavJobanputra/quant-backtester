@@ -1,6 +1,6 @@
-# NSE data: sources, conventions and quirks
+# Data and costs
 
-This is the human-readable companion of `.claude/skills/nse-data-handling/SKILL.md`.
+Where the data comes from, how it is cleaned, and how trading costs are modelled. The contributor checklist for data changes is `.claude/skills/nse-data-handling/SKILL.md`.
 
 ## What is fetched (`python scripts/fetch_data.py`)
 

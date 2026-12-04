@@ -45,7 +45,7 @@ contracts), `scripts/fetch_data.py` (orchestration).
 * Lot sizes change over time (SEBI/NSE revise them periodically; the UDiFF `NewBrdLotQty`
   column shows the size in force on each day). The engine uses one static lot size per
   instrument (`qbt.instruments.FUTURE_SPECS`) - a documented limitation; see
-  `docs/NSE_DATA.md` for the lot sizes actually observed in the fetched data.
+  `docs/DATA_AND_COSTS.md` for the lot sizes actually observed in the fetched data.
 * Continuous series (`NIFTY_FUT`, `BANKNIFTY_FUT`): front month, roll when < 3 weekdays remain.
   Execution/sizing/costs/margin use `*_unadj` (traded prices); signals use forward ratio-adjusted
   `open..close` (never back-adjust: it leaks later roll ratios into the past). Rolls are two

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "qbt"
 version = "0.1.0"
 description = "Modular event-driven backtesting & execution engine for NSE equities and NIFTY/BankNifty futures"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Manav Jobanputra" }]
 dependencies = [
@@ -37,6 +38,10 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 qbt = ["config/*.toml", "data/universes/*.csv"]
+
+[tool.qbt]
+# Interpreter used to generate RESULTS.md / reports/results.json (checked by `make reproduce`).
+results-python = "3.12"
 
 [tool.ruff]
 line-length = 100

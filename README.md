@@ -21,8 +21,7 @@ futures (Python, FastAPI, SQLite, Docker)** — with a research layer built arou
   a participation-based capacity screen.
 * **Engineering** — independent components behind a strategy interface; SQLite persistence;
   FastAPI service layer with background workers; Docker; JSON structured logs; strict mypy,
-  ruff, and a pytest suite (unit, property-based, regression, integration). Counts and coverage
-  are measured in [RESUME_FACTS.md](RESUME_FACTS.md), not typed by hand.
+  ruff, and a pytest suite (unit, property-based, regression, integration).
 
 ## Quickstart (3 commands)
 
@@ -170,8 +169,8 @@ src/qbt/            engine.py events.py orders.py instruments.py runner.py run_c
   persistence/      SQLite repository
   api/              FastAPI app + service layer
 tests/              unit/ property/ regression/ integration/ fixtures/ (incl. REAL data sample)
-scripts/            fetch_data, run_reference_backtests, make_report, extract_resume_facts, smoke
-docs/               ARCHITECTURE DECISIONS REFERENCES LIMITATIONS NSE_DATA CLAIMS_CHECK SELF_REVIEW
+scripts/            fetch_data, run_reference_backtests, make_report, smoke, secret scan
+docs/               ARCHITECTURE STATISTICS DATA_AND_COSTS LIMITATIONS DECISIONS (+ REVIEW_TRIAGE, REFERENCES)
 ```
 
 MIT licensed.
