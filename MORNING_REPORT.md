@@ -1,16 +1,12 @@
 # Morning report — quant-backtester
 
 **The repo is public at https://github.com/ManavJobanputra/quant-backtester, the URL your resume
-already links to. The work is on branch `overnight-build`, not `main`.** The repo already existed
-when I got there (created 2026-12-03 22:39 UTC) but was empty. Your rule was "do not overwrite;
-push to `overnight-build`", so I did that. Because the repo was empty, GitHub made
-`overnight-build` the default branch, so the repo page and README render now. A pull request was
-not possible: there is no base branch. If you want `main`:
+already links to.** The repo already existed when I got there (created 2026-12-03 22:39 UTC) but
+was empty. Your rule was "do not overwrite; push to `overnight-build`", so the overnight work was
+pushed there first.
 
-```bash
-git push origin overnight-build:main
-gh repo edit ManavJobanputra/quant-backtester --default-branch main
-```
+**Update (2026-12-04, at your request):** the same commits were pushed to `main` and `main` is now
+the default branch. `overnight-build` still exists and points at the overnight commit.
 
 **All six resume claims are true of the code** (see `docs/CLAIMS_CHECK.md`). One wording risk:
 "NIFTY/BankNifty **derivatives**" is true for **index futures** only. Options are not modelled.
