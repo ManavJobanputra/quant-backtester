@@ -85,6 +85,9 @@ class BacktestConfig(BaseModel):
     risk: RiskConfig = Field(default_factory=RiskConfig)
     financing: FinancingConfig = Field(default_factory=FinancingConfig)
     min_trade_frac: float = Field(0.005, ge=0, lt=1)
+    #: "nifty50_pit": only stocks that were NIFTY 50 members on each date may be held
+    #: (reconstructed from qbt/data/universes/nifty50_changes.csv); "none": no filter.
+    universe_filter: Literal["none", "nifty50_pit"] = "none"
     seed: int = 42
     strict_validation: bool = False
     label: str | None = None

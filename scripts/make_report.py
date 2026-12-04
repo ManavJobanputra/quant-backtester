@@ -50,6 +50,28 @@ def by_key(d: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {s["key"]: s for s in d["strategies"]}
 
 
+def pval(x: Any) -> str:
+    return "n/a" if x is None else ("<0.001" if x < 0.001 else f"{x:.3f}")
+
+
+def verdict(t: dict[str, Any]) -> str:
+    """Plain-language reading of a paired test (5% level)."""
+    lo, hi = t["ci_mean_active_annual"]
+    if t["p_value_one_sided"] < 0.05 and lo > 0:
+        return "**beats** the benchmark"
+    if t["p_value_two_sided"] < 0.05 and hi < 0:
+        return "**trails** the benchmark"
+    return "not distinguishable"
+
+
+def benchmark_verdicts(d: dict[str, Any], part: str = "full") -> list[tuple[str, str, str]]:
+    out = []
+    for s in d["strategies"]:
+        for v in s.get("vs_benchmarks", []) or []:
+            out.append((s["key"], v["benchmark"], verdict(v[part])))
+    return out
+
+
 def render(d: dict[str, Any]) -> str:
     live = [s for s in d["strategies"] if "skipped" not in s]
     m = d["machine"]
@@ -74,19 +96,63 @@ def render(d: dict[str, Any]) -> str:
         "* **Costs are on** in every headline number: brokerage, STT, exchange charges, SEBI "
         "fee, stamp duty, GST (dated schedule) plus 5 bps slippage per fill. Frictionless "
         "numbers are shown only for comparison.\n"
-        "* `^NSEI` is a **price** index (no dividends); equities are dividend-adjusted. The "
-        "index benchmark understates total return by roughly the dividend yield.\n"
-        f"* Starting capital {inr(d['capital'])}; risk-free rate 0 in Sharpe.\n"
+        "* **Benchmarks.** `equal_weight_nifty50` (same biased universe, dividend-adjusted) is "
+        "the primary benchmark for equity strategies; `nifty50_etf_total_return` (NIFTYBEES "
+        "index ETF, distributions reinvested, ETF fees included) is the investable total-return "
+        "benchmark; `^NSEI` is a **price** index kept only as a labelled reference.\n"
+        "* **Risk-free rate.** Sharpe, Sortino, PSR, DSR and the bootstrap use returns in "
+        "excess of a daily Indian 3-month rate (details below). Cash, including futures "
+        "collateral, earns the same rate. `Sharpe (rf=0)` is shown next to it so the effect "
+        "is visible.\n"
+        f"* Starting capital {inr(d['capital'])}.\n"
         "* **Common scoring windows.** Data starts earlier (equities 2015, futures 2019) to warm "
         "up indicators; every strategy *and* benchmark is scored only from the same live date "
         "(shown in the period column), so no row compares a flat warm-up with an invested "
         "benchmark.\n"
         "* Futures are executed and marked at the traded prices of the front contract; signals "
-        "use a forward-adjusted series; each monthly roll is two real trades. **No interest is "
-        "credited on futures collateral**, so absolute futures returns are understated by about "
-        "the cost of carry (measured below); compare futures strategies with the futures "
-        "benchmark.\n"
+        "use a forward-adjusted series; each monthly roll is two real trades. Futures PnL "
+        "settles into cash daily (variation margin); initial margin is blocked; a margin call "
+        "liquidates at the next open.\n"
     )
+    vs = benchmark_verdicts(d)
+    if vs:
+        lines.append("## Headline: did anything beat its benchmark?\n")
+        winners = [f"`{k}` vs `{b}`" for k, b, v in vs if v.startswith("**beats")]
+        lines.append(
+            "Paired stationary-bootstrap test of daily returns over the full scoring window "
+            "(5% level). "
+            + (
+                "Beats its benchmark: " + ", ".join(winners) + "."
+                if winners
+                else "**No strategy beats its benchmark at the 5% level.**"
+            )
+            + "\n"
+        )
+        lines.append(
+            table(
+                ["strategy", "benchmark", "verdict (full window)"],
+                [[f"`{k}`", f"`{b}`", v] for k, b, v in vs],
+            )
+        )
+        lines.append("")
+    rfi = d.get("risk_free")
+    if rfi:
+        lines.append("## Risk-free rate\n")
+        ov = rfi.get("overrides_pct") or {}
+        lines.append(
+            f"Series `{rfi.get('fred_id')}` ({rfi.get('source')}): India 3-month interbank "
+            "rate, monthly, percent per year. Each month's value is applied from the first day "
+            f"of the following month (publication lag {rfi.get('lag_months')}), converted to a "
+            "daily return as (1 + y)^(1/252) - 1. "
+            + (
+                "Months replaced by interpolation because the source value is implausible: "
+                + ", ".join(f"{k} -> {v:.2f}%" for k, v in ov.items())
+                + ". "
+                if ov
+                else ""
+            )
+            + "See docs/STATISTICS.md.\n"
+        )
 
     lines.append("## Data actually used\n")
     rows = []
@@ -135,7 +201,7 @@ def render(d: dict[str, Any]) -> str:
         )
     lines.append("")
 
-    lines.append("## Headline (full scoring period, costs on)\n")
+    lines.append("## All runs (full scoring period, costs on)\n")
     rows = []
     for s in live:
         f = s["full"]
@@ -145,10 +211,12 @@ def render(d: dict[str, Any]) -> str:
                 s["universe"],
                 f"{f['start']} → {f['end']}",
                 pct(f["cagr"]),
+                f2(f.get("sharpe_rf0")),
                 f2(f["sharpe"]),
                 ci(s.get("full_sharpe_ci95")),
                 f2(s.get("full_psr")),
                 pct(f["max_drawdown"]),
+                f2(f.get("avg_gross_leverage")),
                 f2(f["annual_turnover"]),
                 inr(f["total_costs"]),
             ]
@@ -160,10 +228,12 @@ def render(d: dict[str, Any]) -> str:
                 "universe",
                 "period",
                 "CAGR",
-                "Sharpe",
-                "Sharpe 95% CI",
+                "Sharpe (rf=0)",
+                "Sharpe (excess)",
+                "excess Sharpe 95% CI",
                 "PSR(SR>0)",
                 "max DD",
+                "avg gross exposure",
                 "turnover/yr",
                 "costs paid",
             ],
@@ -171,9 +241,56 @@ def render(d: dict[str, Any]) -> str:
         )
     )
     lines.append(
-        "\nSharpe CI: stationary block bootstrap (1,000 resamples, mean block 20 days). "
-        "PSR: probability the true Sharpe > 0 given sample length, skew and kurtosis.\n"
+        "\nSharpe (excess) uses returns minus the risk-free rate; CI: stationary block "
+        "bootstrap (1,000 resamples, mean block 20 days). PSR: probability the true excess "
+        "Sharpe > 0 given sample length, skew and kurtosis.\n"
     )
+    paired = [(s, v) for s in live for v in s.get("vs_benchmarks", []) or []]
+    if paired:
+        lines.append("## Strategy vs benchmark (paired bootstrap)\n")
+        lines.append(
+            "Active return = strategy return - benchmark return on the same day. Resampling "
+            "keeps each day's pair together (stationary bootstrap, mean block 20 days, "
+            "5,000 resamples). p (one-sided): probability of an edge this large if the true "
+            "mean active return were zero. The Sharpe difference CI comes from the same "
+            "resamples.\n"
+        )
+        rows = []
+        for s, v in paired:
+            for part, label in (("full", "full"), ("oos", "OOS")):
+                x = v[part]
+                rows.append(
+                    [
+                        f"`{s['key']}`",
+                        f"`{v['benchmark']}`",
+                        f"{label} {x['start'][:4]}–{x['end'][:4]}",
+                        pct(x["mean_active_annual"]),
+                        ci([100 * c for c in x["ci_mean_active_annual"]]).replace("]", "]%"),
+                        f2(x["information_ratio"]),
+                        f2(x["sharpe_difference"]),
+                        ci(x["ci_sharpe_difference"]),
+                        pval(x["p_value_one_sided"]),
+                        verdict(x),
+                    ]
+                )
+        lines.append(
+            table(
+                [
+                    "strategy",
+                    "benchmark",
+                    "window",
+                    "active return / yr",
+                    "95% CI",
+                    "IR",
+                    "Sharpe diff",
+                    "Sharpe diff 95% CI",
+                    "p (one-sided)",
+                    "verdict",
+                ],
+                rows,
+            )
+        )
+        lines.append("")
     skipped = [s for s in d["strategies"] if "skipped" in s]
     if skipped:
         lines.append(
@@ -268,8 +385,12 @@ def render(d: dict[str, Any]) -> str:
             "Each grid is evaluated **only on the in-sample window**; every attempted "
             "combination counts as a trial (invalid ones included). DSR = deflated Sharpe "
             "ratio (Bailey & López de Prado 2014): the probability that the winner's "
-            "Sharpe beats the best Sharpe expected from the same number of skill-less "
-            "trials.\n"
+            "excess Sharpe beats the best Sharpe expected from N skill-less trials. 'Effective "
+            "N' is the number of independent trials implied by the correlation of the trial "
+            "returns (eigenvalue participation ratio); grid neighbours are highly correlated. "
+            "'Active DSR' applies the same deflation to the winner's return *over the "
+            "benchmark*, which is what matters on a survivorship-biased universe: everything "
+            "on it, the benchmark included, has a high absolute Sharpe.\n"
         )
         rows = []
         for s in sweeps:
@@ -284,6 +405,10 @@ def render(d: dict[str, Any]) -> str:
                     f2(sw["expected_max_sharpe_of_noise"]),
                     f2(sw["psr"]),
                     f2(sw["dsr"]),
+                    f2(sw.get("n_effective_trials")),
+                    f2(sw.get("dsr_effective")),
+                    f2((sw.get("active_vs_benchmark") or {}).get("best_information_ratio")),
+                    f2((sw.get("active_vs_benchmark") or {}).get("dsr_effective")),
                     f2(sw["best_params_oos"]["sharpe"]),
                     f2(s["out_of_sample"]["sharpe"]),
                 ]
@@ -298,7 +423,11 @@ def render(d: dict[str, Any]) -> str:
                     "IS-best Sharpe",
                     "E[max SR] of noise",
                     "PSR",
-                    "DSR",
+                    "DSR (raw N)",
+                    "effective N",
+                    "DSR (eff. N)",
+                    "IS-best IR vs bench",
+                    "active DSR (eff. N)",
                     "OOS Sharpe (IS-best)",
                     "OOS Sharpe (defaults)",
                 ],
@@ -379,7 +508,7 @@ def render(d: dict[str, Any]) -> str:
                 f2(v["pool_sharpe_without"]),
                 f2(v["pool_sharpe_with"]),
                 f2(v["marginal_sharpe"]),
-                f2(ap.get("corr_to_nifty_index", {}).get(k)),
+                f2(ap.get("corr_to_nifty_etf", {}).get(k)),
             ]
             for k, v in ap["marginal"].items()
         ]
@@ -391,7 +520,58 @@ def render(d: dict[str, Any]) -> str:
                     "pool SR without",
                     "pool SR with",
                     "marginal SR",
-                    "corr to NIFTY index",
+                    "corr to NIFTY 50 ETF",
+                ],
+                rows,
+            )
+        )
+        lines.append("")
+
+    sv = d.get("survivorship")
+    if sv:
+        lines.append("## Survivorship: current constituents vs point-in-time NIFTY 50\n")
+        any_s = next(iter(sv.values()))
+        lines.append(
+            "Point-in-time runs trade every stock that was ever a NIFTY 50 member since 2015, "
+            "holding it only while it was in the index (membership rebuilt from NSE Indices "
+            "change notices: `src/qbt/data/universes/nifty50_changes.csv`). "
+            f"{any_s['tickers_with_data']} of {any_s['tickers_ever_member']} tickers have "
+            f"Yahoo data; missing: {', '.join(any_s['missing_tickers']) or 'none'} "
+            "(delisted or merged). Member-days covered: "
+            f"{pct(any_s['member_day_coverage'])}. The survivorship fix is therefore "
+            "**partial**: the missing names include HDFC Ltd (merged into HDFC Bank, a large "
+            "index weight until 2023).\n"
+        )
+        cur = by_key(d)
+        rows = []
+        for k, v in sv.items():
+            c = cur.get(k, {}).get("full", {})
+            pv = v.get("vs_benchmark", {}).get("full")
+            rows.append(
+                [
+                    f"`{k}`",
+                    f2(c.get("sharpe")),
+                    f2(v["full"]["sharpe"]),
+                    pct(c.get("cagr")),
+                    pct(v["full"]["cagr"]),
+                    f2(v["out_of_sample"]["sharpe"]),
+                    (
+                        f"{pct(pv['mean_active_annual'])}, p={pval(pv['p_value_one_sided'])}"
+                        if pv
+                        else "(benchmark)"
+                    ),
+                ]
+            )
+        lines.append(
+            table(
+                [
+                    "strategy",
+                    "Sharpe (current list)",
+                    "Sharpe (point-in-time)",
+                    "CAGR (current list)",
+                    "CAGR (point-in-time)",
+                    "OOS Sharpe (PIT)",
+                    "active vs PIT equal-weight, full",
                 ],
                 rows,
             )
@@ -439,11 +619,13 @@ def render(d: dict[str, Any]) -> str:
         )
 
     if fut and fut.get("carry_vs_spot"):
-        lines.append("## Futures vs spot: the carry the engine does not credit\n")
+        lines.append("## Futures vs spot: cost of carry\n")
         lines.append(
-            "The engine holds futures collateral as cash earning 0%. A real account earns "
-            "roughly the money-market rate on it, which is what the futures price embeds as "
-            "cost of carry. Measured over the futures scoring window:\n"
+            "The futures price embeds the cost of carry (financing minus dividends), so the "
+            "futures series rises more slowly than the price index. The engine credits the "
+            "risk-free rate on the cash held as collateral, which pays for most of that carry "
+            "(see `interest_income` in reports/results.json). Measured over the futures scoring "
+            "window:\n"
         )
         rows = [
             [
@@ -468,9 +650,8 @@ def render(d: dict[str, Any]) -> str:
             )
         )
         lines.append(
-            "\nSo absolute futures returns are understated relative to cash equities by about "
-            "the implied carry. Compare `index_futures_trend` with "
-            "`buy_and_hold_nifty_futures` (same accounting), not with equity strategies.\n"
+            "\nCompare `index_futures_trend` with `buy_and_hold_nifty_futures` (same "
+            "accounting), not with equity strategies.\n"
         )
 
     if fut and fut.get("lot_sizes_observed_udiff"):
@@ -493,16 +674,22 @@ def readme_block(d: dict[str, Any]) -> str:
         if "skipped" in s:
             continue
         f = s["full"]
+        vb = (s.get("vs_benchmarks") or [None])[0]
         rows.append(
             [
                 f"`{s['key']}`" + (" (benchmark)" if s.get("is_benchmark") else ""),
                 f"{f['start'][:4]}–{f['end'][:4]}",
                 pct(f["cagr"]),
+                f2(f.get("sharpe_rf0")),
                 f2(f["sharpe"]),
-                f2(s["frictionless"]["sharpe"]),
-                f2(s["in_sample"]["sharpe"]),
                 f2(s["out_of_sample"]["sharpe"]),
                 pct(f["max_drawdown"]),
+                (
+                    f"{pct(vb['full']['mean_active_annual'])} vs `{vb['benchmark']}`, "
+                    f"p={pval(vb['full']['p_value_one_sided'])}"
+                )
+                if vb
+                else "",
             ]
         )
     t = table(
@@ -510,19 +697,19 @@ def readme_block(d: dict[str, Any]) -> str:
             "strategy",
             "period",
             "CAGR (net)",
-            "Sharpe (net)",
-            "Sharpe (no costs)",
-            "IS Sharpe",
-            "OOS Sharpe",
+            "Sharpe rf=0",
+            "Sharpe (excess of rf)",
+            "OOS Sharpe (excess)",
             "max DD",
+            "active return vs benchmark",
         ],
         rows,
     )
     return (
-        f"{START}\n_Generated from `reports/results.json` ({d['generated_at_utc']}). "
-        "Equity rows use current NIFTY 50 constituents (survivorship-biased) — compare with "
-        "the same-universe `equal_weight_nifty50` benchmark. Full tables, sweeps, DSR, "
-        f"walk-forward and caveats in [RESULTS.md](RESULTS.md)._\n\n{t}\n{END}"
+        f"{START}\n_Generated from `reports/results.json` ({d['generated_at_utc']}, Python "
+        f"{d['machine']['python']}). Costs on. Equity rows use current NIFTY 50 constituents "
+        "(survivorship-biased); the point-in-time comparison, paired tests, sweeps, DSR, "
+        f"walk-forward and caveats are in [RESULTS.md](RESULTS.md)._\n\n{t}\n{END}"
     )
 
 

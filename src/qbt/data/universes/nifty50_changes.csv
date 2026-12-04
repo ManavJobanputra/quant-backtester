@@ -1,0 +1,31 @@
+# NIFTY 50 constituent changes 2015-2026 (facts with citations; no source documents are copied).
+# effective_date = first trading day with the new composition (change applied at the previous close).
+# Sources: NSE Indices 'IndexInclExcl.xls' (archived 2020-11-14) for events to 2020-07-31; NSE Indices
+# press releases for later events; Wikipedia 'NIFTY 50' as a secondary cross-check. Compiled 2026-12-04.
+# Reconstructed lists matched archived constituent files of 2015-10-01, 2018-10-28, 2020-09-10, 2021-06-15
+# and the live list of 2026-12-04 (50/50 each). Temporary inclusions of demerged dummy securities
+# (JIOFIN 2023, ITC Hotels 2025, TML CV 2025, Kwality Wall's 2025-26) are omitted: they were not tradable.
+effective_date,added,removed,event_type,source_url
+2015-03-27,IDEA;YESBANK,DLF;JINDALSTEL,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2015-05-29,BOSCHLTD,IDFC,demerger (IDFC),https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2015-09-28,ADANIPORTS,NMDC,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2016-04-01,AUROPHARMA;INFRATEL;EICHERMOT;TATAMTRDVR,CAIRN;PNB;VEDL,semi-annual review (Cairn-Vedanta merger; index goes to 51 securities),https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2017-03-31,IBULHSGFIN;IOC,BHEL;IDEA,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2017-05-26,VEDL,GRASIM,demerger-related (Grasim),https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2017-09-29,BAJFINANCE;HINDPETRO;UPL,ACC;BANKBARODA;TATAMTRDVR;TATAPOWER,semi-annual review (back to 50),https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2018-04-02,BAJAJFINSV;GRASIM;TITAN,AMBUJACEM;AUROPHARMA;BOSCHLTD,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2018-09-28,JSWSTEEL,LUPIN,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2019-03-29,BRITANNIA,HINDPETRO,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2019-09-27,NESTLEIND,IBULHSGFIN,semi-annual review,https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2020-03-19,SHREECEM,YESBANK,ad hoc (Yes Bank reconstruction),https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2020-07-31,HDFCLIFE,VEDL,ad hoc (Vedanta delisting proposal),https://web.archive.org/web/20201114205236/https://www.niftyindices.com/Monthly_Report/IndexInclExcl.xls
+2020-09-25,DIVISLAB;SBILIFE,INFRATEL;ZEEL,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs20082020.pdf
+2021-03-31,TATACONSUM,GAIL,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs23022021.pdf
+2022-03-31,APOLLOHOSP,IOC,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs24022022_1.pdf
+2022-09-30,ADANIENT,SHREECEM,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs01092022.pdf
+2023-07-13,LTIM,HDFC,ad hoc (HDFC-HDFC Bank merger),https://www.niftyindices.com/Press_Release/ind_prs04072023.pdf
+2024-03-28,SHRIRAMFIN,UPL,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs28022024.pdf
+2024-09-30,BEL;TRENT,DIVISLAB;LTIM,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs23082024.pdf
+2025-03-28,JIOFIN;ZOMATO,BPCL;BRITANNIA,semi-annual review (ZOMATO later renamed ETERNAL),https://www.niftyindices.com/Press_Release/ind_prs21022025.pdf
+2025-09-30,INDIGO;MAXHEALTH,HEROMOTOCO;INDUSINDBK,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs22082025.pdf
+2026-09-30,BSE,WIPRO,semi-annual review,https://www.niftyindices.com/Press_Release/ind_prs10082026.pdf

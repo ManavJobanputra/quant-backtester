@@ -60,6 +60,10 @@ FUTURE_SPECS: dict[str, Instrument] = {
 }
 
 
+#: Exchange-traded index funds: delivery trades, ETF STT (0.001% on the sale only).
+ETF_SYMBOLS = frozenset({"NIFTYBEES.NS"})
+
+
 def instrument_for(symbol: str, overrides: dict[str, Instrument] | None = None) -> Instrument:
     """Infer an instrument spec from NSE/Yahoo symbol conventions."""
     if overrides and symbol in overrides:
@@ -68,4 +72,6 @@ def instrument_for(symbol: str, overrides: dict[str, Instrument] | None = None) 
         return FUTURE_SPECS[symbol]
     if symbol.startswith("^"):
         return Instrument(symbol, AssetClass.INDEX, cost_segment="equity_etf")
+    if symbol in ETF_SYMBOLS:
+        return Instrument(symbol, AssetClass.EQUITY, cost_segment="equity_etf")
     return Instrument(symbol, AssetClass.EQUITY)

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from qbt.data.universe import load_universe
+from qbt.data.universe import load_universe, nifty50_membership_intervals
 
 
 def safe_name(symbol: str) -> str:
@@ -89,11 +89,15 @@ class LocalStore:
 
 
 def resolve_symbols(symbols: Iterable[str]) -> list[str]:
-    """Expand universe aliases. ``"NIFTY50"`` -> the 50 ``.NS`` tickers."""
+    """Expand universe aliases. ``"NIFTY50"`` -> the 50 current ``.NS`` tickers;
+    ``"NIFTY50_EVER"`` -> every ticker that was a NIFTY 50 member at some point since 2015
+    (use with ``universe_filter="nifty50_pit"``)."""
     out: list[str] = []
     for s in symbols:
         if s.upper() == "NIFTY50":
             out.extend(f"{u}.NS" for u in load_universe("nifty50"))
+        elif s.upper() == "NIFTY50_EVER":
+            out.extend(sorted(nifty50_membership_intervals()))
         else:
             out.append(s)
     # de-duplicate, keep order

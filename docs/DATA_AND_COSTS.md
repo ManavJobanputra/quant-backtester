@@ -9,6 +9,9 @@ Where the data comes from, how it is cleaned, and how trading costs are modelled
 | NSE equities | current NIFTY 50 constituents as `SYMBOL.NS` (`src/qbt/data/universes/nifty50.csv`) | Yahoo Finance (`yfinance`, `auto_adjust=True`) | 2015-01-01 → 2026-11-30 |
 | Indices | `^NSEI` (NIFTY 50), `^NSEBANK` (NIFTY BANK) | Yahoo Finance | 2015-01-01 → 2026-11-30 |
 | Index futures | NIFTY, BANKNIFTY (`FUTIDX` / `IDF` rows) | NSE F&O bhavcopy, one file per session | 2019-01-01 → 2026-11-30 |
+| Former NIFTY 50 members | every stock in the index at some point since 2015 (`--what pit`) | Yahoo Finance | 2015-01-01 → 2026-11-30 |
+| Total-return benchmark | `NIFTYBEES.NS` (NIFTY 50 index ETF) | Yahoo Finance, distribution-adjusted | 2015-01-01 → 2026-11-30 |
+| Risk-free rate | `INDIR3TIB01STM` (India 3-month interbank, monthly) | OECD via FRED CSV | 2011-11 → latest |
 
 Everything is cached under `data/cache/` (gitignored); processed per-symbol parquet files live in
 `data/processed/daily/`; `data/manifest.json` records what was fetched and which days failed.
@@ -61,13 +64,66 @@ failing is recorded and skipped.
   open (`roll_from_open`; its previous close if it did not trade) and reopens it in the new
   contract at the new contract's open.
 
-## Calendar and holidays
+## Calendar, holidays and bad bars
 
 NSE equity sessions are Monday-Friday except exchange holidays, plus occasional special sessions
 (Diwali Muhurat trading; Budget-day Saturday sessions). The engine iterates over the union of the
 bars it is given; the validation layer compares each symbol against a session calendar derived
-from `^NSEI`. Yahoo's `^NSEI` lacks a few real sessions, so stocks show a small number of
-`extra_session` flags (counts in RESULTS.md) - reported, not "fixed".
+from `^NSEI`. Yahoo's `^NSEI` lacks a few real sessions (e.g. some 1 January sessions), so stocks
+show a small number of `extra_session` flags (counts in RESULTS.md) - reported, not "fixed".
+
+Three data problems are handled explicitly:
+
+* **Stale zero-volume bars** (hard rule `stale_no_trade`, dropped). Yahoo fills some days with a
+  flat bar (O = H = L = C = previous close, volume 0). On 2026-01-15, an NSE holiday, all 50
+  stocks have one. On 2025-03-18, a normal session (NIFTY +1.45%), 49 of 50 stocks have one.
+  Before the fix, orders filled on these bars at the stale price. The broker now also never
+  fills on a zero-volume bar.
+* **Scale glitches** (hard rule `scale_glitch`, dropped): a short run of bars at a different
+  price scale that reverts, e.g. `NIFTYBEES.NS` printed at 1/10 of its price on 2019-12-19/20
+  around a unit split.
+* **Muhurat sessions** (`qbt.data.calendar`). One-hour Diwali sessions carry 9–15% of a normal
+  day's volume (measured on the NIFTY 50 names). Prices from them mark positions, but no order
+  is matched on them and their volume is not used for the next day's participation cap.
+
+## Survivorship and the point-in-time universe
+
+The default equity universe is today's NIFTY 50 applied to 2015-2026: survivorship-biased. A
+point-in-time alternative is available:
+
+* `src/qbt/data/universes/nifty50_changes.csv` lists every NIFTY 50 inclusion and exclusion from
+  2015 to 2026 with its effective date and source: NSE Indices' archived inclusion/exclusion
+  file up to 2020-07, NSE Indices press releases after that, and Wikipedia as a secondary
+  cross-check. Only the facts (dates and symbols) are stored, not the documents.
+* `qbt.data.universe.nifty50_membership` rebuilds the member list for every date by undoing
+  the changes backwards from the current list. The reconstruction has 50 members on every date,
+  or 51 between 2016-04-01 and 2017-09-28, when the index had 51 securities. The compiled lists
+  matched archived constituent files of 2015-10-01, 2018-10-28, 2020-09-10 and 2021-06-15.
+* **Usage.** `symbols=["NIFTY50_EVER"]` with `universe_filter="nifty50_pit"` adds an `in_index`
+  column. The engine then gives non-members no weight, so a stock is bought only while it is in
+  the index and sold when it leaves.
+* **Coverage gaps** (reported in RESULTS.md):
+  * **Missing from Yahoo:** former members that were delisted or merged. These are CAIRN, HDFC,
+    IDFC and TATAMTRDVR, plus LTIM, for which Yahoo returned no data.
+  * **Omitted:** temporary index inclusions of demerged entities.
+  * **Survivorship fix is therefore partial:** HDFC Ltd in particular was a large index weight
+    until its 2023 merger.
+* Some tickers were renamed since they left or joined the index; `YAHOO_RENAMES` maps them
+  (INFRATEL → INDUSTOWER, IBULHSGFIN → SAMMAANCAP, ZOMATO → ETERNAL).
+
+## Benchmarks
+
+* **`equal_weight_nifty50`.** Today's constituents, equal weight, monthly rebalance. It is the
+  primary benchmark because it shares the strategies' survivorship bias, so "strategy minus
+  benchmark" removes much of it.
+* **`nifty50_etf_total_return`.** Buy and hold `NIFTYBEES.NS`, the NIFTY 50 index ETF. Yahoo
+  adjusts its prices for distributions, so this is an investable total-return proxy, net of
+  the ETF's fees and tracking error. It is costed as an ETF: 0.001% STT on the sale.
+* **NIFTY 50 TRI (official).** niftyindices.com publishes the official Total Return Index, but
+  its terms of use forbid automated collection, so it is not fetched by any script.
+* **`buy_and_hold_nifty_index` (`^NSEI`).** A price index, without dividends. It is kept only as
+  a labelled reference; it understates total return by roughly the dividend yield (~1.2%/yr
+  against NIFTYBEES over 2016-2026).
 
 ## Shorting and lots
 

@@ -23,7 +23,7 @@ from typing import Literal
 import pandas as pd
 
 from qbt.analytics.metrics import rf_daily_for
-from qbt.data.handler import DataHandler
+from qbt.data.handler import UNIVERSE_FIELD, DataHandler
 from qbt.events import (
     Event,
     EventType,
@@ -211,7 +211,14 @@ class Engine:
             self.broker.cancel(o.order_id)
             self.orders.cancel(o.order_id, ev.timestamp, "replaced by new signal")
         self.portfolio.mark(self._today_closes)
-        weights = self.risk.apply(self.sizer.weights(ev.scores), self.instrument)
+        scores = dict(ev.scores)
+        view = self.data.view
+        if UNIVERSE_FIELD in view.fields:  # point-in-time universe: non-members get no weight
+            member = view.latest(UNIVERSE_FIELD)
+            for j, s in enumerate(view.symbols):
+                if s in scores and member[j] != 1:
+                    scores[s] = float("nan")
+        weights = self.risk.apply(self.sizer.weights(scores), self.instrument)
         intents = target_orders(
             weights,
             equity=self.portfolio.equity(),
@@ -269,10 +276,9 @@ class Engine:
                     self.broker.cancel(o.order_id)
                     self.orders.cancel(o.order_id, ts, "cancelled by margin call")
             lot = inst.lot_size
-            remain = math.floor(abs(qty) * min(keep, 1.0) / lot + 1e-9) * lot
+            # a shortfall implies equity < margin used, so keep < 1 and cut >= 1 lot
+            remain = math.floor(abs(qty) * keep / lot + 1e-9) * lot
             cut = abs(qty) - remain
-            if cut <= 0:
-                continue
             o = self.orders.create(
                 symbol=sym,
                 side=Side.SELL if qty > 0 else Side.BUY,

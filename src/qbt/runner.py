@@ -21,6 +21,7 @@ from qbt.analytics.trades import round_trips
 from qbt.data.calendar import nse_no_trade_sessions
 from qbt.data.handler import DataHandler
 from qbt.data.store import LocalStore, resolve_symbols, snapshot_hash
+from qbt.data.universe import nifty50_membership
 from qbt.data.validation import clean_ohlcv
 from qbt.engine import Engine, EngineResult
 from qbt.execution.costs import CostModel, IndianCostModel, ZeroCostModel
@@ -150,6 +151,17 @@ def resolve_risk_free(
     return 0.0, "zero (no stored series)"
 
 
+def attach_membership(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Add the point-in-time NIFTY 50 ``in_index`` column (1.0 member / 0.0 not)."""
+    dates = pd.DatetimeIndex(sorted(set().union(*(df.index for df in frames.values()))))
+    member = nifty50_membership(dates)
+    out = {}
+    for sym, df in frames.items():
+        col = member[sym] if sym in member.columns else pd.Series(False, index=dates)
+        out[sym] = df.assign(in_index=col.reindex(df.index).fillna(False).astype(float))
+    return out
+
+
 def load_frames(config: BacktestConfig, store: LocalStore) -> dict[str, pd.DataFrame]:
     symbols = resolve_symbols(config.symbols)
     start = str(config.start) if config.start else None
@@ -194,6 +206,8 @@ def run_backtest(
                 log.warning("data issues", extra={"symbol": sym, "issues": rep.summary()})
         if not cleaned:
             raise ValueError("no data in the requested range")
+        if config.universe_filter == "nifty50_pit":
+            cleaned = attach_membership(cleaned)
         data_hash = snapshot_hash(cleaned)
         handler = DataHandler(cleaned)
         rf_series = rf_daily_for(handler.index, rf_in)

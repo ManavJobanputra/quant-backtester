@@ -281,3 +281,35 @@ def test_stale_zero_volume_bars_are_dropped() -> None:
     assert rep.count("stale_no_trade") == 1 and not rep.ok
     clean, _ = clean_ohlcv(df, "SYNTHETIC_X")
     assert list(clean.index) == [idx[0], idx[1], idx[3]]
+
+
+def test_margin_call_cancels_pending_orders_and_ignores_cash_equities() -> None:
+    """SYNTHETIC mixed account. Signals on bars 0 and 3 with latency 2: bar-0 orders fill at
+    bar 2; the futures fall 20% at the bar-3 close, when the bar-3 orders are still open, so
+    the margin call must cancel them before liquidating the futures (not the stock)."""
+
+    class TwoSignals(_AlwaysLong):
+        name = "test_two_signals"
+
+        def should_rebalance(self, view: DataView) -> bool:
+            return view.bar_index in (0, 3)
+
+    fut = _fut_frame([1000, 1000, 1000, 800, 800, 800, 800, 800])
+    stock = _fut_frame([100.0] * 8)
+    eng = Engine(
+        DataHandler({"FUTX": fut, "STOCK": stock}),
+        TwoSignals(),
+        SignedEqualWeight(gross=8.0),
+        initial_cash=1_000_000,
+        cost_model=ZeroCostModel(),
+        slippage=NoSlippage(),
+        risk=RiskLimits(max_gross_leverage=8.0, max_position_weight=8.0),
+        max_participation=None,
+        latency_bars=2,
+        instrument_overrides={"FUTX": instruments()("FUTX")},
+    )
+    res = eng.run()
+    assert res.margin_calls and res.margin_calls[0][0] == fut.index[3]
+    cancelled = [o for o in res.orders if o.reason == "cancelled by margin call"]
+    assert cancelled and all(o.symbol == "FUTX" and not o.forced for o in cancelled)
+    assert all(o.symbol == "FUTX" for o in res.orders if o.forced)
