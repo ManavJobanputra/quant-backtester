@@ -129,8 +129,8 @@ class Engine:
         initial margin: when account equity at a session's close is below it, a margin call
         liquidates futures at the next open (see :meth:`_margin_call`).
         """
-        if maintenance_ratio <= 0:
-            raise ValueError("maintenance_ratio must be > 0")
+        if not 0 < maintenance_ratio <= 1:
+            raise ValueError("maintenance_ratio must be in (0, 1]")
         self.data = data
         self.strategy = strategy
         self.sizer = sizer
@@ -206,8 +206,11 @@ class Engine:
         self._day_costs += f.costs.total
 
     def _on_signal(self, ev: SignalEvent) -> None:
-        # cancel-replace: the new target supersedes anything still working
+        # cancel-replace: the new target supersedes anything still working - except
+        # broker-initiated margin-call liquidations, which a strategy cannot override
         for o in self.orders.open_orders():
+            if o.forced:
+                continue
             self.broker.cancel(o.order_id)
             self.orders.cancel(o.order_id, ev.timestamp, "replaced by new signal")
         self.portfolio.mark(self._today_closes)
@@ -267,18 +270,28 @@ class Engine:
             "margin call",
             extra={"ts": str(ts.date()), "shortfall": round(shortfall, 2), "keep": round(keep, 4)},
         )
-        for sym, qty in sorted(self.portfolio.holdings().items()):
+        for sym, held in sorted(self.portfolio.holdings().items()):
             inst = self.instrument(sym)
             if not inst.uses_margin:
                 continue
+            pending_forced = 0.0
             for o in self.orders.open_orders():
-                if o.symbol == sym and not o.forced:
+                if o.symbol != sym:
+                    continue
+                if o.forced:  # an earlier call not filled yet: count it, do not repeat it
+                    pending_forced += o.side.sign * o.remaining
+                else:
                     self.broker.cancel(o.order_id)
                     self.orders.cancel(o.order_id, ts, "cancelled by margin call")
+            qty = held + pending_forced  # position once pending liquidations fill
+            if qty == 0 or (qty > 0) != (held > 0):
+                continue
             lot = inst.lot_size
-            # a shortfall implies equity < margin used, so keep < 1 and cut >= 1 lot
-            remain = math.floor(abs(qty) * keep / lot + 1e-9) * lot
+            # target margin = equity: keep the fraction `keep` (< 1 since ratio <= 1)
+            remain = math.floor(abs(held) * keep / lot + 1e-9) * lot
             cut = abs(qty) - remain
+            if cut <= 0:  # pending liquidations already cover the call
+                continue
             o = self.orders.create(
                 symbol=sym,
                 side=Side.SELL if qty > 0 else Side.BUY,

@@ -187,6 +187,7 @@ class SimulatedBroker:
         # sells before buys so that sale proceeds fund same-bar purchases; then FIFO
         eligible.sort(key=lambda x: (x[0].side is Side.BUY, x[0].order_id))
         free_cash = self.account.free_cash()
+        spent = 0.0  # cash paid out this bar (cash-funded notional + all costs), net of sales
         pos_delta: dict[str, float] = {}
         touched_px: dict[str, float] = {}  # margin symbols filled this bar -> fill price
         fills: list[FillEvent] = []
@@ -230,8 +231,9 @@ class SimulatedBroker:
                         )
                         for k in others
                     )
-                    # collateral = cash not already committed to cash-funded buys this bar
-                    collateral = self.account.cash - (self.account.free_cash() - free_cash)
+                    # collateral = cash after this bar's cash flows (margin already reserved
+                    # this bar is counted in `used` through touched_px)
+                    collateral = self.account.cash - spent
                     room = max(min(collateral, self.account.equity()) - used, 0.0)
                     max_abs = _floor_lot(room / (unit_value * inst.margin_rate), lot)
                     limit = max(max_abs, abs(held))  # never force a reduction
@@ -243,8 +245,13 @@ class SimulatedBroker:
             notional = qty * unit_value
             costs = self.cost_model.cost(inst.cost_segment, order.side, notional, ts)
             free_cash -= costs.total
+            spent += costs.total
             if not inst.uses_margin:
                 free_cash -= order.side.sign * notional
+                spent += order.side.sign * notional
+            else:  # blocked initial margin is not available to later cash-funded buys
+                new_abs = abs(held + order.side.sign * qty)
+                free_cash -= (new_abs - abs(held)) * unit_value * inst.margin_rate
             pos_delta[order.symbol] = pos_delta.get(order.symbol, 0.0) + order.side.sign * qty
             if inst.uses_margin:
                 touched_px[order.symbol] = price

@@ -163,3 +163,25 @@ Entries below are added as each phase lands.
 * **Cancel-replace with latency > 1 is documented, not changed.** With daily signals the orders
   never become eligible. A proper fix (net targets against pending orders) touches the order
   model; the reference runs use latency 1.
+
+### Second independent review (of this pass)
+
+A read-only reviewer given the diff, not the author's conclusions, reported six findings. All
+were reproduced; each has a regression test that fails on the pre-fix code:
+
+1. **Effective-N DSR inflated the Sharpe.** For 1 < N < ~1.37 the extreme-value approximation
+   of E[max SR] is negative, so "deflation" raised the probability above the PSR. E[max SR] is
+   now floored at 0, which makes it continuous and non-decreasing in N.
+2. **Active DSR used the effective N of absolute returns.** It now uses the effective N of the
+   *active* returns. Removing the market factor makes trials less correlated, so the active N
+   is higher and the deflation stronger.
+3. **Repeated margin calls ignored pending forced orders** and could turn a long into a short
+   (latency 2, or a zero-volume day after a call). Pending forced quantity is now netted.
+4. **A new strategy signal cancelled pending forced liquidations.** Forced orders are now
+   exempt from cancel-replace.
+5. **Futures margin opened in a bar was not reserved before a later cash-funded buy in the same
+   bar** (mixed portfolios only). It is now reserved.
+6. **`maintenance_ratio > 1` crashed the engine.** It is now rejected at construction.
+
+Findings 3–6 cannot occur in the reference runs (no margin calls, no mixed portfolios). 1–2
+change the reported DSR numbers, which were regenerated.

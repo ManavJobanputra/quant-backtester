@@ -147,7 +147,7 @@ def run_sweep(
     ci = bootstrap_sharpe_ci(r, n_boot=1000, seed=seed)
     active = None
     if benchmark is not None:
-        active = _active_deflation(returns, best_k, benchmark, n, n_eff)
+        active = _active_deflation(returns, best_k, benchmark, n)
     warning = None
     if not (dsr >= 0.95):
         warning = (
@@ -183,10 +183,13 @@ def _active_deflation(
     best_k: int,
     benchmark: pd.Series,
     n: int,
-    n_eff: float,
 ) -> dict[str, Any]:
     """Information ratio of every trial vs the benchmark, and DSR of the winner's active
-    return (the benchmark's risk-free component cancels in the difference)."""
+    return (the benchmark's risk-free component cancels in the difference).
+
+    The effective trial count is measured on the *active* returns: subtracting the
+    benchmark removes the shared market factor, so active returns are less correlated
+    than absolute returns and their effective N is higher (more deflation)."""
     bench = benchmark.copy()
     bench.index = pd.DatetimeIndex(bench.index)
     actives = {k: (r - bench.reindex(r.index)).dropna() for k, r in returns.items()}
@@ -198,7 +201,10 @@ def _active_deflation(
     )
     a = actives[best_k].to_numpy()
     finite = irs[np.isfinite(irs)]
+    mat = pd.DataFrame(actives).dropna()
+    n_eff = max(effective_trials(mat.to_numpy()), 1.0) if mat.shape[1] > 1 else 1.0
     return {
+        "n_effective_trials_active": n_eff,
         "best_information_ratio": float(irs[list(actives).index(best_k)] * math.sqrt(PERIODS)),
         "psr_active": probabilistic_sharpe_ratio(a),
         "dsr_active": deflated_sharpe_ratio(a, n, finite),

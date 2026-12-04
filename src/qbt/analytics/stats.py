@@ -61,14 +61,17 @@ def expected_max_sharpe(n_trials: float, sr_variance: float) -> float:
     """E[max SR] over ``n_trials`` independent skill-less strategies (per period).
 
     ``n_trials`` may be fractional (an *effective* number of independent trials, see
-    :func:`effective_trials`); the extreme-value approximation is smooth in N.
+    :func:`effective_trials`). The extreme-value approximation turns negative for N below
+    ~1.37 (and diverges as N -> 1), which would make the "deflated" Sharpe *larger* than
+    the PSR; the result is therefore floored at 0, the value for a single trial. With the
+    floor the function is continuous and non-decreasing in N.
     """
     if n_trials <= 1:
         return 0.0
     sd = math.sqrt(max(sr_variance, 0.0))
     a = (1 - EULER_GAMMA) * _N.inv_cdf(1 - 1.0 / n_trials)
     b = EULER_GAMMA * _N.inv_cdf(1 - 1.0 / (n_trials * math.e))
-    return sd * (a + b)
+    return max(sd * (a + b), 0.0)
 
 
 def deflated_sharpe_ratio(returns: np.ndarray, n_trials: float, trial_sharpes: np.ndarray) -> float:

@@ -127,3 +127,17 @@ def test_metrics_report_excess_and_rf0_sharpe() -> None:
     rf = rf_daily_for(idx, 0.065)
     cash = pd.Series(1e6 * np.cumprod(1 + rf.to_numpy()), index=idx)
     assert excess_returns(cash.pct_change().dropna(), 0.065).abs().max() < 1e-12
+
+
+def test_expected_max_sharpe_is_never_negative_for_fractional_n() -> None:
+    """Review finding: for 1 < N < ~1.37 the approximation went negative, so the
+    'effective' DSR exceeded the PSR."""
+    vals = [expected_max_sharpe(n, 0.0004) for n in (1.0, 1.0001, 1.07, 1.23, 1.37, 1.5, 2, 5)]
+    assert all(v >= 0 for v in vals)
+    assert vals == sorted(vals)  # non-decreasing in N
+    r = np.random.default_rng(3).normal(0.0006, 0.01, N)
+    from qbt.analytics.stats import probabilistic_sharpe_ratio
+
+    assert deflated_sharpe_ratio(r, 1.07, np.array([0.01, 0.03, 0.05])) <= (
+        probabilistic_sharpe_ratio(r) + 1e-12
+    )

@@ -215,6 +215,7 @@ def test_sweep_reports_effective_trials_and_active_deflation() -> None:
         "psr_active",
         "dsr_active",
         "dsr_effective",
+        "n_effective_trials_active",
         "n_trials_beating_benchmark",
     }
     assert 0 <= act["dsr_effective"] <= 1 and s["warning"]

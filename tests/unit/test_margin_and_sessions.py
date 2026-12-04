@@ -313,3 +313,100 @@ def test_margin_call_cancels_pending_orders_and_ignores_cash_equities() -> None:
     cancelled = [o for o in res.orders if o.reason == "cancelled by margin call"]
     assert cancelled and all(o.symbol == "FUTX" and not o.forced for o in cancelled)
     assert all(o.symbol == "FUTX" for o in res.orders if o.forced)
+
+
+# ----------------------------------------------------------------- review regressions
+def _lev_run(closes, *, latency=1, volume=None, strategy=None):  # type: ignore[no-untyped-def]
+    df = _fut_frame(closes)
+    if volume is not None:
+        df["volume"] = volume
+    return Engine(
+        DataHandler({"FUTX": df}),
+        strategy or _AlwaysLong(),
+        SignedEqualWeight(gross=8.0),
+        initial_cash=1_000_000,
+        cost_model=ZeroCostModel(),
+        slippage=NoSlippage(),
+        risk=RiskLimits(max_gross_leverage=8.0, max_position_weight=8.0),
+        max_participation=None,
+        latency_bars=latency,
+        instrument_overrides={"FUTX": instruments()("FUTX")},
+    ).run()
+
+
+class _OnceLong(_AlwaysLong):
+    name = "test_once_long"
+
+    def should_rebalance(self, view: DataView) -> bool:
+        return view.bar_index == 0
+
+
+@pytest.mark.parametrize("latency", [1, 2])
+def test_repeated_margin_calls_never_flip_the_position(latency: int) -> None:
+    """Review finding: a second call sized from holdings ignored the pending forced order,
+    so with latency 2 two full cuts filled and the long became a short."""
+    closes = [1000, 1000, 1000, 1000, 900, 900, 900, 900, 900]
+    res = _lev_run(closes, latency=latency, strategy=_OnceLong())
+    assert res.margin_calls
+    assert min(res.final_holdings.values(), default=0.0) >= 0  # never short
+    forced_total = sum(o.quantity for o in res.orders if o.forced)
+    assert forced_total <= 8000
+
+
+def test_strategy_signals_do_not_cancel_forced_liquidations() -> None:
+    """Review finding: cancel-replace cancelled forced orders, so with latency 2 and daily
+    signals no liquidation ever executed and equity went negative."""
+
+    class BuyThenDaily(_AlwaysLong):
+        name = "test_buy_then_daily"
+
+        def should_rebalance(self, view: DataView) -> bool:
+            return view.bar_index == 0 or view.bar_index >= 3  # daily after the call
+
+    closes = [1000, 1000, 1000, 900, 850, 800, 750, 700, 650]
+    res = _lev_run(closes, latency=2, strategy=BuyThenDaily())
+    assert res.margin_calls
+    forced = [o for o in res.orders if o.forced]
+    assert forced and any(o.filled_qty > 0 for o in forced)
+    assert not any(o.forced and o.reason == "replaced by new signal" for o in res.orders)
+
+
+def test_zero_volume_day_after_a_call_does_not_double_liquidate() -> None:
+    closes = [1000, 1000, 1000, 1000, 900, 900, 900, 900]
+    volume = [1e6, 1e6, 1e6, 1e6, 1e6, 0.0, 1e6, 1e6]
+    res = _lev_run(closes, volume=volume, strategy=_OnceLong())
+    assert res.margin_calls and min(res.final_holdings.values(), default=0.0) >= 0
+
+
+def test_futures_margin_is_reserved_before_same_bar_cash_buys() -> None:
+    """Review finding: a futures fill processed before a stock buy in the same bar let the
+    stock buy spend the cash just posted as initial margin."""
+    om = OrderManager()
+    pf = Portfolio(1_000_000, instruments())
+    br = SimulatedBroker(
+        om, instruments(), ZeroCostModel(), NoSlippage(), pf, max_participation=None
+    )
+    for sym, qty in (("FUT", 100_000.0), ("X", 9_000.0)):  # FUT first by order id
+        o = om.create(symbol=sym, side=Side.BUY, quantity=qty, ts=T[0])
+        om.submit(o.order_id, T[0])
+        br.submit(o, 0)
+    bars = {"FUT": make_bar("FUT", o=100.0), "X": make_bar("X", o=100.0)}
+    for f in br.on_bar(T[1], bars, 1):
+        om.on_fill(f)
+        pf.on_fill(f)
+    assert pf.free_cash() >= -1e-6  # blocked margin never funds a cash purchase
+    assert pf.position_qty("FUT") == 100_000  # margin 1M uses all the cash...
+    assert pf.position_qty("X") == 0  # ...so nothing is left for the stock
+
+
+def test_engine_rejects_maintenance_ratio_above_one() -> None:
+    with pytest.raises(ValueError, match=r"\(0, 1\]"):
+        Engine(
+            DataHandler({"FUTX": _fut_frame([1.0, 1.0])}),
+            _AlwaysLong(),
+            SignedEqualWeight(),
+            initial_cash=1,
+            cost_model=ZeroCostModel(),
+            slippage=NoSlippage(),
+            maintenance_ratio=1.5,
+        )
