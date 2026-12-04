@@ -64,6 +64,14 @@ def verdict(t: dict[str, Any]) -> str:
     return "not distinguishable"
 
 
+SURVIVORSHIP_CAVEAT = (
+    "_Beating `nifty50_etf_total_return` (the real index) with a strategy run on **today's** "
+    "constituents is what survivorship bias alone produces: the passive equal-weight portfolio "
+    "of the same stocks beats the ETF too. The same-universe and point-in-time comparisons are "
+    "the ones that control for it._"
+)
+
+
 def benchmark_verdicts(d: dict[str, Any], part: str = "full") -> list[tuple[str, str, str]]:
     out = []
     for s in d["strategies"]:
@@ -705,8 +713,43 @@ def readme_block(d: dict[str, Any]) -> str:
         ],
         rows,
     )
+    head = []
+    for s in d["strategies"]:
+        for v in s.get("vs_benchmarks", []) or []:
+            x = v["full"]
+            head.append(
+                f"* `{s['key']}` vs `{v['benchmark']}`: {verdict(x)} "
+                f"(active {pct(x['mean_active_annual'])}/yr, 95% CI "
+                f"[{pct(x['ci_mean_active_annual'][0])}, {pct(x['ci_mean_active_annual'][1])}], "
+                f"p = {pval(x['p_value_one_sided'])})"
+            )
+    sv = d.get("survivorship") or {}
+    cur = by_key(d)
+    if sv:
+        bits = [
+            f"`{k}` {f2(cur[k]['full']['sharpe'])} → {f2(v['full']['sharpe'])}"
+            for k, v in sv.items()
+            if k in cur
+        ]
+        any_s = next(iter(sv.values()))
+        head.append(
+            "* Survivorship: excess Sharpe on today's constituents → on the point-in-time "
+            f"NIFTY 50 ({pct(any_s['member_day_coverage'])} of member-days covered): "
+            + "; ".join(bits)
+        )
+    headline = (
+        "**Headline.** Paired bootstrap of daily returns over the full scoring window, "
+        "excess of the Indian 3-month rate, costs on:\n\n"
+        + "\n".join(head)
+        + "\n\n"
+        + SURVIVORSHIP_CAVEAT
+        + "\n\n"
+        if head
+        else ""
+    )
     return (
-        f"{START}\n_Generated from `reports/results.json` ({d['generated_at_utc']}, Python "
+        f"{START}\n{headline}_Generated from `reports/results.json` "
+        f"({d['generated_at_utc']}, Python "
         f"{d['machine']['python']}). Costs on. Equity rows use current NIFTY 50 constituents "
         "(survivorship-biased); the point-in-time comparison, paired tests, sweeps, DSR, "
         f"walk-forward and caveats are in [RESULTS.md](RESULTS.md)._\n\n{t}\n{END}"

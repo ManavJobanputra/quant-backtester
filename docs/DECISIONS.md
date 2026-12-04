@@ -82,3 +82,84 @@ Entries below are added as each phase lands.
   the project was developed with AI assistance.
 * **Author name stays in `LICENSE` and `pyproject.toml`.** That is copyright and package
   metadata, not chatter. The GitHub URL also contains the account name.
+* **Results Python pinned to 3.12** (`[tool.qbt] results-python`, `.python-version`, checked by
+  `make reproduce`). CI runs 3.11, 3.12, 3.13 and 3.14. The test suite also ran locally on 3.14
+  before the switch.
+
+### Costs
+
+* **Rates audited against primary documents.** NSE and NSE Clearing circulars quote the Finance
+  Acts and SEBI gazettes; the CGST notification covers GST. Several rates changed: exchange
+  charges 2021–2024 and 2026, the SEBI fee before 2019, service tax before July 2017, and
+  futures brokerage before 2020-05. Each row now carries source, access date, `verified` and a
+  note, and every change date has a test.
+* **Top-slab exchange charges before 2024-10-01**, because retail brokers bill the top slab.
+* **IPFT contribution (2023-04 → 2026-02) not modelled.** The broker tariff consulted does not
+  bill it as a separate line; from 2026-03-01 it is folded into the exchange charge.
+
+### Statistics
+
+* **Risk-free rate** = FRED `INDIR3TIB01STM` (OECD India 3-month interbank).
+  * RBI and FBIL have no scriptable history download.
+  * FRED's call-money series looks like the policy-corridor ceiling, not a traded rate.
+  * One-month publication lag, so every rate used on a date had already been published.
+  * 2016-01 and 2016-02 replaced by interpolation: the source shows 5.80%/5.51% between months
+    at ~7.2%.
+* **The same daily rate is subtracted in metrics and credited on cash.** One rate used
+  consistently means a portfolio in cash has zero excess return, and futures (whose price embeds
+  financing) are comparable with cash equities.
+* **Paired stationary bootstrap** on daily active returns answers the reviewer's question:
+  "is the strategy better than the benchmark?", not just "is its Sharpe positive?".
+* **Effective trials** = eigenvalue participation ratio of the trial-return correlation matrix.
+  It is simple, deterministic and has known limits (1 for identical trials, K for independent
+  ones). Clustering was considered but needs a threshold choice. DSR is shown under both raw
+  and effective counts, plus an **active DSR** against the benchmark.
+
+### Benchmarks and survivorship
+
+* **Official NIFTY 50 TRI not fetched.** The niftyindices.com endpoint works without a session,
+  but the site's terms forbid automated collection. During research a handful of test requests
+  were made to it before the terms were read; no script in the repository calls it.
+* **`NIFTYBEES.NS` (distribution-adjusted by Yahoo) is the investable total-return proxy.** It
+  is topped up monthly: a one-shot buy left it ~28% uninvested, because early ETF volume capped
+  the first order and the unfilled DAY remainder was never re-sent. The `avg gross exposure`
+  column in RESULTS.md makes such problems visible.
+* **Point-in-time NIFTY 50.**
+  * Built from dated change notices: NSE Indices' archived inclusion/exclusion file to 2020-07,
+    and press releases after that. Only facts are committed (dates, symbols, source URLs), not
+    the documents.
+  * Reconstructed backwards from today's list; 50 members per day (51 while the index had 51
+    securities), checked by a test.
+  * Five former members have no Yahoo data; coverage is reported, and the fix is described as
+    partial everywhere.
+  * Temporary demerger dummies are omitted.
+
+### Engine and broker
+
+* **Futures accounting moved to variation-margin settlement.**
+  * Before, a futures trade moved its full notional through cash: a short futures position
+    created spendable cash for stock purchases, and a long one blocked them.
+  * Now PnL settles into cash daily, initial margin is blocked from cash-funded buys, equity is
+    checked against maintenance margin (= initial by default, as under peak-margin rules), and
+    a shortfall liquidates proportionally at the next open.
+  * Tests that encoded the old convention were changed deliberately:
+    * `test_short_position_pnl_and_crossing_zero`: cash no longer rises on a futures sale;
+    * the property identity now includes interest and unsettled PnL.
+* **Limit orders need a one-tick (₹0.05) trade-through by default**, with an optional separate
+  participation cap. `"touch"` is kept as an explicit opt-in.
+* **Rolls are always two real legs.** The zero-quantity cost-only fill (a fallback that never
+  fired on the real data) was replaced by a close at the account's last mark of the old
+  contract. `FillEvent` now rejects non-positive quantities; the round-trip test that relied
+  on the cost-only fill was rewritten.
+* **No fills on zero-volume bars or Muhurat sessions**, and stale flat bars are dropped.
+  Before, the engine traded on Yahoo's placeholder bars for 2025-03-18 (a real session missing
+  from the source) and 2026-01-15 (a holiday).
+* **Unreachable margin-call branch removed.** A shortfall implies equity < margin used, so at
+  least one lot is always cut.
+* **Options not added** (stretch goal). The cached bhavcopy holds futures rows only. Re-fetching
+  ~1,950 days of full F&O files politely, and modelling per-strike EOD settlement, weekly and
+  monthly expiry rules, exercise-vs-premium STT and cash settlement correctly, did not fit
+  alongside the higher-priority fixes. A half-built options model would be worse than none.
+* **Cancel-replace with latency > 1 is documented, not changed.** With daily signals the orders
+  never become eligible. A proper fix (net targets against pending orders) touches the order
+  model; the reference runs use latency 1.
