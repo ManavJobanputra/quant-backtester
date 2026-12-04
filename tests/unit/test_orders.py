@@ -87,8 +87,8 @@ def test_fill_mismatch_and_roll_fill_rejected() -> None:
         om.on_fill(fill("Y", Side.BUY, 1, 100.0, order_id=1))
     with pytest.raises(OrderError):
         om.on_fill(fill("X", Side.SELL, 1, 100.0, order_id=1))
-    with pytest.raises(OrderError):
-        om.on_fill(fill("X", Side.BUY, 0, 100.0, order_id=1))
+    with pytest.raises(ValueError):  # a zero-quantity "fill" cannot even be constructed
+        fill("X", Side.BUY, 0, 100.0, order_id=1)
     with pytest.raises(OrderError):
         om.on_fill(fill("X", Side.BUY, 1, 100.0, order_id=None, is_roll=True))
 

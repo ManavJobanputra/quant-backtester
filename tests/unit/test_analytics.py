@@ -118,15 +118,12 @@ def test_bootstrap_ci_contains_point_estimate_and_is_seeded() -> None:
     assert all(math.isnan(x) for x in bootstrap_sharpe_ci(np.ones(5)))
 
 
-def test_round_trips_fifo_long_short_and_roll_costs() -> None:
+def test_round_trips_fifo_long_short() -> None:
     fills = [
         fill("X", Side.BUY, 10, 100, ts="2021-01-04", fill_id=1, cost=2),
         fill("X", Side.BUY, 10, 110, ts="2021-01-05", fill_id=2, cost=2),
         fill("X", Side.SELL, 15, 120, ts="2021-01-06", fill_id=3, cost=3),
         fill("X", Side.SELL, 10, 100, ts="2021-01-07", fill_id=4, cost=1),  # close 5, short 5
-        fill(
-            "X", Side.SELL, 0, 100, ts="2021-01-08", fill_id=5, cost=5, is_roll=True, order_id=None
-        ),
         fill("X", Side.BUY, 5, 90, ts="2021-01-11", fill_id=6, cost=1),
     ]
     bar_of = {
@@ -142,8 +139,8 @@ def test_round_trips_fifo_long_short_and_roll_costs() -> None:
     assert first.pnl == pytest.approx(10 * 20 - 10 * (0.2 + 0.2))
     assert first.holding_bars == 2
     short = t.iloc[3]
-    # short 5 @100 covered @90; entry cost/unit 0.1, +5 roll cost over 5 units, exit 0.2
-    assert short.pnl == pytest.approx(5 * 10 - 5 * (0.1 + 1.0 + 0.2))
+    # short 5 @100 covered @90; entry cost/unit 0.1, exit 0.2
+    assert short.pnl == pytest.approx(5 * 10 - 5 * (0.1 + 0.2))
     assert round_trips([], {}).empty
 
 

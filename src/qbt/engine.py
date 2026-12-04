@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import heapq
 import logging
+import math
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
+from typing import Literal
 
 import pandas as pd
 
+from qbt.analytics.metrics import rf_daily_for
 from qbt.data.handler import DataHandler
 from qbt.events import (
     Event,
@@ -29,8 +32,9 @@ from qbt.events import (
     OrderEvent,
     Side,
     SignalEvent,
+    TimeInForce,
 )
-from qbt.execution.broker import SimulatedBroker
+from qbt.execution.broker import NSE_TICK, SimulatedBroker
 from qbt.execution.costs import CostModel
 from qbt.execution.slippage import SlippageModel
 from qbt.instruments import Instrument, instrument_for
@@ -89,6 +93,8 @@ class EngineResult:
     initial_capital: float
     runtime_s: float
     event_log: list[tuple[str, pd.Timestamp, int]] = field(default_factory=list)
+    margin_calls: list[tuple[pd.Timestamp, float]] = field(default_factory=list)
+    total_interest: float = 0.0
 
 
 class Engine:
@@ -108,7 +114,23 @@ class Engine:
         instrument_overrides: dict[str, Instrument] | None = None,
         progress: Callable[[float], None] | None = None,
         record_events: bool = False,
+        limit_fill: Literal["through", "touch"] = "through",
+        tick_size: float = NSE_TICK,
+        limit_participation: float | None = None,
+        no_trade_sessions: Collection[pd.Timestamp] = (),
+        cash_rate: pd.Series | None = None,
+        maintenance_ratio: float = 1.0,
     ) -> None:
+        """Wire the components.
+
+        ``cash_rate`` is a *daily* interest rate per session (index = session dates) credited
+        on the cash balance at the end of each session, including cash posted as futures
+        margin. ``maintenance_ratio`` sets the futures maintenance margin as a multiple of
+        initial margin: when account equity at a session's close is below it, a margin call
+        liquidates futures at the next open (see :meth:`_margin_call`).
+        """
+        if maintenance_ratio <= 0:
+            raise ValueError("maintenance_ratio must be > 0")
         self.data = data
         self.strategy = strategy
         self.sizer = sizer
@@ -126,7 +148,19 @@ class Engine:
             account=self.portfolio,
             latency_bars=latency_bars,
             max_participation=max_participation,
+            limit_fill=limit_fill,
+            tick_size=tick_size,
+            limit_participation=limit_participation,
+            no_trade_sessions=frozenset(pd.Timestamp(t) for t in no_trade_sessions),
         )
+        self.maintenance_ratio = maintenance_ratio
+        self._cash_rate: dict[pd.Timestamp, float] = {}
+        if cash_rate is not None and len(cash_rate):
+            aligned = rf_daily_for(data.index, cash_rate).to_numpy(dtype="float64")
+            self._cash_rate = {
+                pd.Timestamp(k): float(v) for k, v in zip(data.index, aligned, strict=True)
+            }
+        self.margin_calls: list[tuple[pd.Timestamp, float]] = []
         self._progress = progress
         self._record_events = record_events
         self._event_log: list[tuple[str, pd.Timestamp, int]] = []
@@ -204,6 +238,52 @@ class Engine:
         self.orders.submit(o.order_id, ev.timestamp)
         self.broker.submit(o, self._bar_index)
 
+    def _margin_call(self, ts: pd.Timestamp) -> None:
+        """Maintenance check at the close; liquidate futures at the next open if short.
+
+        Policy: if equity < ``maintenance_ratio`` x initial margin, every futures position
+        is cut by the same fraction, rounded so the remaining position is a whole number of
+        lots, until the initial margin of what remains is covered by equity (all of it is
+        closed when equity <= 0). The liquidation orders are MARKET, GTC, ``forced`` (not
+        limited by the participation cap) and fill at the next session's open like any
+        other order: a broker cannot trade at a close that has already printed. Open
+        strategy orders in those symbols are cancelled.
+        """
+        shortfall = self.portfolio.maintenance_shortfall(self.maintenance_ratio)
+        if shortfall <= 0:
+            return
+        equity = self.portfolio.equity()
+        used = self.portfolio.margin_used()
+        keep = max(equity, 0.0) / used if used > 0 else 0.0
+        self.margin_calls.append((ts, shortfall))
+        log.warning(
+            "margin call",
+            extra={"ts": str(ts.date()), "shortfall": round(shortfall, 2), "keep": round(keep, 4)},
+        )
+        for sym, qty in sorted(self.portfolio.holdings().items()):
+            inst = self.instrument(sym)
+            if not inst.uses_margin:
+                continue
+            for o in self.orders.open_orders():
+                if o.symbol == sym and not o.forced:
+                    self.broker.cancel(o.order_id)
+                    self.orders.cancel(o.order_id, ts, "cancelled by margin call")
+            lot = inst.lot_size
+            remain = math.floor(abs(qty) * min(keep, 1.0) / lot + 1e-9) * lot
+            cut = abs(qty) - remain
+            if cut <= 0:
+                continue
+            o = self.orders.create(
+                symbol=sym,
+                side=Side.SELL if qty > 0 else Side.BUY,
+                quantity=cut,
+                ts=ts,
+                tif=TimeInForce.GTC,
+                forced=True,
+            )
+            self.queue.push(OrderEvent(timestamp=ts, order_id=o.order_id))
+        self._drain()
+
     # ------------------------------------------------------------------ loop
     def _drain(self) -> None:
         while self.queue:
@@ -227,6 +307,9 @@ class Engine:
             for oid in self.broker.end_of_bar(i):
                 self.orders.cancel(oid, ts, "DAY order expired")
             self.portfolio.mark(self._today_closes)
+            self.portfolio.settle()  # daily variation margin on futures
+            interest = self.portfolio.accrue_interest(self._cash_rate.get(ts, 0.0))
+            self._margin_call(ts)
             rows.append(
                 {
                     "timestamp": ts,
@@ -237,6 +320,8 @@ class Engine:
                     "n_positions": len(self.portfolio.holdings()),
                     "traded_notional": self._day_traded,
                     "costs": self._day_costs,
+                    "margin_used": self.portfolio.margin_used(),
+                    "interest": interest,
                 }
             )
             if self._progress is not None and (i % step == 0 or i == n - 1):
@@ -262,6 +347,8 @@ class Engine:
             initial_capital=self.portfolio.initial_cash,
             runtime_s=runtime,
             event_log=self._event_log,
+            margin_calls=self.margin_calls,
+            total_interest=self.portfolio.interest,
         )
 
 

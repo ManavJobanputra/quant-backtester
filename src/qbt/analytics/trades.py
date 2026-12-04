@@ -37,20 +37,14 @@ def round_trips(fills: Iterable[FillEvent], bar_of: dict[pd.Timestamp, int]) -> 
     """Match fills FIFO into closed trades. ``pnl`` is net of entry+exit costs.
 
     Futures roll legs are real trades (a roll closes the old-contract lot and opens a new
-    one), so trades are split at rolls. Cost-only roll fills (quantity 0) are allocated
-    to the open lots of that symbol as extra cost.
+    one), so trades are split at rolls.
     """
     lots: dict[str, deque[_Lot]] = {}
     rows: list[dict[str, object]] = []
     for f in sorted(fills, key=lambda x: (x.timestamp, x.fill_id)):
         book = lots.setdefault(f.symbol, deque())
-        if f.is_roll and f.quantity == 0:  # legacy cost-only roll charge
-            open_qty = sum(abs(lt.qty) for lt in book)
-            for lt in book:
-                lt.cost_per_unit += f.costs.total / open_qty if open_qty else 0.0
-            continue
         signed = f.side.sign * f.quantity
-        cpu = f.costs.total / f.quantity if f.quantity else 0.0
+        cpu = f.costs.total / f.quantity
         remaining = signed
         while remaining and book and (book[0].qty > 0) != (remaining > 0):
             lot = book[0]

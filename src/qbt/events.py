@@ -133,15 +133,22 @@ class CostBreakdown:
 @dataclass(slots=True, kw_only=True)
 class FillEvent(Event):
     fill_id: int
-    order_id: int | None  # None for synthetic roll-cost fills
+    order_id: int | None  # None for the two legs of a futures roll (no order behind them)
     symbol: str
     side: Side
-    quantity: float  # always >= 0; 0 for a pure cost (roll) fill
+    quantity: float  # always > 0: a fill moves a position
     price: float  # executed price, slippage included
     reference_price: float  # price before slippage (open / limit / stop)
     costs: CostBreakdown = field(default_factory=CostBreakdown)
     multiplier: float = 1.0
     is_roll: bool = False
+
+    def __post_init__(self) -> None:
+        if not (self.quantity > 0) or not (self.price > 0):
+            raise ValueError(
+                f"fill {self.fill_id} for {self.symbol}: quantity and price must be > 0 "
+                f"(got {self.quantity}, {self.price})"
+            )
 
     @property
     def type(self) -> EventType:

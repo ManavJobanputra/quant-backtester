@@ -22,7 +22,7 @@ def pf(cash: float = 100_000) -> Portfolio:
 
 def identity_holds(p: Portfolio) -> None:
     lhs = p.equity()
-    rhs = p.initial_cash + p.realised_pnl() + p.unrealised_pnl() - p.total_costs
+    rhs = p.initial_cash + p.realised_pnl() + p.unrealised_pnl() - p.total_costs + p.interest
     assert lhs == pytest.approx(rhs, rel=1e-12, abs=1e-6)
 
 
@@ -58,9 +58,12 @@ def test_realised_and_unrealised_pnl_long() -> None:
 def test_short_position_pnl_and_crossing_zero() -> None:
     p = pf()
     p.on_fill(fill("FUT", Side.SELL, 100, 50))
-    assert p.position_qty("FUT") == -100 and p.cash == pytest.approx(105_000)
+    # variation margin: a futures sale moves no notional cash (it did before the
+    # settlement model; the old assertion was cash == 105_000)
+    assert p.position_qty("FUT") == -100 and p.cash == pytest.approx(100_000)
     p.mark({"FUT": 40})
     assert p.unrealised_pnl() == pytest.approx(1000)
+    assert p.equity() == pytest.approx(101_000) and p.cash == pytest.approx(100_000)
     p.on_fill(fill("FUT", Side.BUY, 150, 40))  # cover 100 (+1000 realised), long 50 @ 40
     pos = p.positions["FUT"]
     assert pos.realised_pnl == pytest.approx(1000)
@@ -78,12 +81,9 @@ def test_close_flat_resets_avg() -> None:
     identity_holds(p)
 
 
-def test_roll_fill_only_costs() -> None:
-    p = pf()
-    p.on_fill(fill("FUT", Side.BUY, 50, 100))
-    p.on_fill(fill("FUT", Side.SELL, 0, 100, cost=7, is_roll=True, order_id=None))
-    assert p.position_qty("FUT") == 50 and p.total_costs == 7
-    identity_holds(p)
+def test_zero_quantity_fill_is_rejected() -> None:
+    with pytest.raises(ValueError, match="must be > 0"):
+        fill("FUT", Side.SELL, 0, 100, cost=7, is_roll=True, order_id=None)
 
 
 def test_exposures_margin_and_weights() -> None:

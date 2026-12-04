@@ -5,6 +5,7 @@ import pytest
 
 from qbt.data.handler import DataHandler, DataView
 from qbt.engine import Engine
+from qbt.events import Side
 from qbt.execution.costs import IndianCostModel, ZeroCostModel
 from qbt.execution.slippage import NoSlippage
 from qbt.orders import OrderStatus
@@ -148,4 +149,7 @@ def test_futures_roll_costs_charged() -> None:
         cash=10_000_000,
     )
     rolls = [f for f in res.fills if f.is_roll]
-    assert len(rolls) == 1 and rolls[0].timestamp == idx[3] and rolls[0].costs.total > 0
+    # two real legs (close old, open new), both on the roll day and both costed
+    assert len(rolls) == 2 and {f.timestamp for f in rolls} == {idx[3]}
+    assert [f.side for f in rolls] == [Side.SELL, Side.BUY]
+    assert all(f.costs.total > 0 for f in rolls)

@@ -204,18 +204,49 @@ def test_lot_size_enforced_on_submit() -> None:
         br.submit(o, 0)
 
 
-def test_roll_fills_charge_round_trip_costs() -> None:
+def test_roll_is_two_real_legs_with_round_trip_costs() -> None:
     om, pf, br = setup(costs=IndianCostModel())
-    bars = {"FUT": make_bar("FUT", o=20_000, roll=True), "X": make_bar(roll=False)}
-    out = br.roll_fills(pd.Timestamp("2025-01-10"), bars, {"FUT": 100.0, "X": 5.0})
-    assert len(out) == 1 and out[0].is_roll and out[0].quantity == 0
+    ts = pd.Timestamp("2025-01-10")
+    bars = {
+        "FUT": make_bar("FUT", o=20_100, roll=True, roll_from=20_000),
+        "X": make_bar(roll=False),
+    }
+    out = br.roll_fills(ts, bars, {"FUT": 100.0, "X": 5.0})
+    assert [(f.side, f.quantity, f.price, f.is_roll, f.order_id) for f in out] == [
+        (Side.SELL, 100.0, 20_000.0, True, None),  # close the old contract at its open
+        (Side.BUY, 100.0, 20_100.0, True, None),  # reopen in the new contract at its open
+    ]
     m = IndianCostModel()
     expected = (
-        m.cost("index_futures", Side.SELL, 2e6, pd.Timestamp("2025-01-10")).total
-        + m.cost("index_futures", Side.BUY, 2e6, pd.Timestamp("2025-01-10")).total
+        m.cost("index_futures", Side.SELL, 100 * 20_000, ts).total
+        + m.cost("index_futures", Side.BUY, 100 * 20_100, ts).total
     )
-    assert out[0].costs.total == pytest.approx(expected)
+    assert sum(f.costs.total for f in out) == pytest.approx(expected)
     assert br.roll_fills(T1, bars, {"FUT": 0.0}) == []
+
+
+def test_roll_without_old_price_uses_last_mark_and_keeps_round_trip_cost() -> None:
+    """Replaces the old zero-quantity cost-only fill: same economic roll, same costs.
+
+    With no old-contract price in the data, the close leg uses the account's last mark of
+    the position (the previous close of the old contract). Total costs equal those of a roll
+    whose old-contract price is that mark.
+    """
+    ts = pd.Timestamp("2025-01-10")
+    om, pf, br = setup(costs=IndianCostModel())
+    pf.mark({"FUT": 19_950.0})
+    short = {"FUT": -50.0}
+    no_price = br.roll_fills(ts, {"FUT": make_bar("FUT", o=20_100, roll=True)}, short)
+    with_price = br.roll_fills(
+        ts, {"FUT": make_bar("FUT", o=20_100, roll=True, roll_from=19_950)}, short
+    )
+    assert [(f.side, f.price) for f in no_price] == [(Side.BUY, 19_950.0), (Side.SELL, 20_100.0)]
+    assert sum(f.costs.total for f in no_price) == pytest.approx(
+        sum(f.costs.total for f in with_price)
+    )
+    om2, pf2, br2 = setup()
+    with pytest.raises(ValueError, match="no old-contract price"):
+        br2.roll_fills(ts, {"FUT": make_bar("FUT", o=20_100, roll=True)}, short)
 
 
 def test_cancel_removes_resting() -> None:
