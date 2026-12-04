@@ -1,11 +1,20 @@
 """Positions, cash and PnL accounting.
 
-Cash accounting: buying ``q`` units at ``p`` debits ``q*p*multiplier`` plus costs;
-selling credits it. Futures use the same convention (cash may go negative while
-a futures position is held - that is the financing implicit in a margined
-position; interest on it is not modelled). The identity
+Two kinds of instrument are accounted differently, as they are at a broker:
 
-    equity == initial_cash + realised_pnl + unrealised_pnl - total_costs
+* **Cash-funded** (equities, index units). Buying ``q`` at ``p`` debits ``q*p*multiplier``
+  plus costs from cash; selling credits it. The position's market value is part of
+  equity.
+* **Margined** (index futures, ``Instrument.uses_margin``). No notional changes hands.
+  Profit and loss is *settled into cash* (variation margin): at every fill the open
+  position is settled to the fill price, and at the end of every session to the close
+  (:meth:`Portfolio.settle`). Initial margin (``margin_rate`` x notional) is *blocked*:
+  it stays in cash, but is not available for cash-funded buys (:meth:`free_cash`).
+
+Cash (including cash posted as margin) can earn interest at a daily rate
+(:meth:`accrue_interest`). The identity
+
+    equity == initial_cash + realised_pnl + unrealised_pnl - total_costs + interest
 
 holds at all times and is checked by property-based tests.
 """
@@ -26,6 +35,8 @@ class Position:
     quantity: float = 0.0
     avg_price: float = 0.0
     realised_pnl: float = 0.0
+    #: Margined instruments: price up to which PnL has been settled into cash.
+    settle_price: float = 0.0
 
 
 class Portfolio:
@@ -39,6 +50,8 @@ class Portfolio:
         self.last_price: dict[str, float] = {}
         self.total_costs = 0.0
         self.traded_notional = 0.0
+        self.interest = 0.0
+        self.variation_margin = 0.0  # cumulative futures PnL settled into cash
 
     # ---------------------------------------------------------------- AccountView
     @property
@@ -50,9 +63,21 @@ class Portfolio:
         return p.quantity if p else 0.0
 
     def equity(self) -> float:
-        return self._cash + self.market_value()
+        """Cash + market value of cash-funded positions + unsettled futures PnL."""
+        total = self._cash
+        for sym, pos in self.positions.items():
+            if not pos.quantity:
+                continue
+            inst = self.instrument(sym)
+            px = self._mark(sym, pos)
+            if inst.uses_margin:
+                total += pos.quantity * (px - pos.settle_price) * inst.multiplier
+            else:
+                total += pos.quantity * px * inst.multiplier
+        return total
 
     def margin_used(self, exclude: str | Collection[str] | None = None) -> float:
+        """Initial margin blocked by open futures positions (at the latest marks)."""
         skip = {exclude} if isinstance(exclude, str) else set(exclude or ())
         used = 0.0
         for sym, pos in self.positions.items():
@@ -65,18 +90,33 @@ class Portfolio:
                 )
         return used
 
+    def free_cash(self) -> float:
+        """Cash available for cash-funded purchases (cash minus blocked initial margin)."""
+        return self._cash - self.margin_used()
+
     # ---------------------------------------------------------------- updates
+    def _settle_position(self, pos: Position, inst: Instrument, price: float) -> None:
+        if pos.quantity:
+            flow = pos.quantity * (price - pos.settle_price) * inst.multiplier
+            self._cash += flow
+            self.variation_margin += flow
+        pos.settle_price = price
+
     def on_fill(self, fill: FillEvent) -> None:
         cost = fill.costs.total
         self._cash -= cost
         self.total_costs += cost
-        if fill.quantity == 0:  # cost-only (roll) fill
-            return
+        inst = self.instrument(fill.symbol)
         mult = fill.multiplier
         signed = fill.side.sign * fill.quantity
-        self._cash -= signed * fill.price * mult
         self.traded_notional += fill.quantity * fill.price * mult
         pos = self.positions.setdefault(fill.symbol, Position(fill.symbol))
+        if inst.uses_margin:
+            # settle the existing position up to the fill price; the whole position is
+            # then referenced to that price
+            self._settle_position(pos, inst, fill.price)
+        else:
+            self._cash -= signed * fill.price * mult
         q = pos.quantity
         if q == 0 or (q > 0) == (signed > 0):
             new_q = q + signed
@@ -101,11 +141,43 @@ class Portfolio:
             if math.isfinite(px) and px > 0:  # skip NaN / non-positive
                 self.last_price[sym] = float(px)
 
+    def settle(self) -> float:
+        """Daily variation margin: settle every futures position to its latest mark.
+
+        Returns the net cash flow (positive = credited to the account).
+        """
+        before = self.variation_margin
+        for sym, pos in self.positions.items():
+            inst = self.instrument(sym)
+            if inst.uses_margin and pos.quantity:
+                self._settle_position(pos, inst, self._mark(sym, pos))
+        return self.variation_margin - before
+
+    def accrue_interest(self, daily_rate: float) -> float:
+        """Credit (or, on a negative balance, charge) one period of interest on cash."""
+        if not math.isfinite(daily_rate) or daily_rate == 0:
+            return 0.0
+        amount = self._cash * daily_rate
+        self._cash += amount
+        self.interest += amount
+        return amount
+
+    def maintenance_shortfall(self, maintenance_ratio: float) -> float:
+        """How far account equity is below the maintenance margin of open futures.
+
+        Maintenance margin = ``maintenance_ratio`` x initial margin. Returns 0 when the
+        requirement is met. Equity (not free cash) is compared, as a broker compares the
+        account's value with its margin requirement.
+        """
+        need = self.margin_used() * maintenance_ratio
+        return max(need - self.equity(), 0.0) if need > 0 else 0.0
+
     # ---------------------------------------------------------------- analytics
     def _mark(self, sym: str, pos: Position) -> float:
         return self.last_price.get(sym, pos.avg_price)
 
     def market_value(self) -> float:
+        """Signed notional of all positions (futures included) at the latest marks."""
         mv = 0.0
         for sym, pos in self.positions.items():
             if pos.quantity:

@@ -72,3 +72,23 @@ at the next bar's open at the earliest.
   [jugaad-data](https://github.com/jugaad-py/jugaad-data) and [nselib](https://github.com/RuchiTanmay/nselib).
 * Yahoo Finance via [yfinance](https://github.com/ranaroussi/yfinance) for NSE equities/indices.
 * Transaction-cost sources are listed with dates in `src/qbt/config/nse_costs.toml`.
+* Risk-free rate: OECD Financial Market data (India 3-month interbank rate, `IR3TIB`), via FRED
+  series [`INDIR3TIB01STM`](https://fred.stlouisfed.org/series/INDIR3TIB01STM). Cite as: OECD,
+  "Interest Rates: 3-Month or 90-Day Rates and Yields: Interbank Rates: Total for India",
+  retrieved from FRED, Federal Reserve Bank of St. Louis.
+* NIFTY 50 constituent changes: NSE Indices inclusion/exclusion file (archived copy on the
+  Internet Archive, 2020-11-14) and NSE Indices press releases; Wikipedia "NIFTY 50" as a
+  secondary cross-check. Facts only; see `src/qbt/data/universes/nifty50_changes.csv`.
+* Cost audit: NSE Finance & Accounts circulars (e.g. NSE/FA/46730, 56129, 61137, 64232, 73061;
+  FATAX 56235, 63809, 73524), NSE Clearing NCL/CMPT/43116 (stamp duty), SEBI gazette
+  notifications via NSE circulars, CGST Notification 11/2017-CT(Rate).
+
+## Statistics added in the improvement pass
+
+* Paired (stationary) bootstrap of active returns: Politis & Romano (1994) applied to the
+  difference series; see also Ledoit, O. & Wolf, M. (2008), *Robust performance hypothesis
+  testing with the Sharpe ratio*, J. Empirical Finance, for the idea of bootstrapping Sharpe
+  differences of paired series (no code used).
+* Effective number of trials: participation ratio of the correlation-matrix eigenvalues; Bailey
+  & López de Prado (2014) discuss estimating the number of independent trials from clusters of
+  correlated trials.

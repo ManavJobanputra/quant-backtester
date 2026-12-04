@@ -31,8 +31,9 @@ import numpy as np
 import pandas as pd
 
 from qbt.analytics.pool import AlphaPool
-from qbt.analytics.stats import bootstrap_sharpe_ci, probabilistic_sharpe_ratio
+from qbt.analytics.stats import bootstrap_sharpe_ci, paired_bootstrap, probabilistic_sharpe_ratio
 from qbt.data.store import LocalStore, resolve_symbols, snapshot_hash
+from qbt.data.universe import nifty50_membership
 from qbt.data.validation import nse_calendar_from_reference, validate_ohlcv
 from qbt.logging_config import configure_logging
 from qbt.research import (
@@ -56,6 +57,8 @@ FUT_START, FUT_END = "2019-01-01", "2026-11-30"
 FUT_LIVE = "2020-04-01"
 FUT_IS_END, FUT_OOS_START = "2022-12-31", "2023-01-01"
 CAPITAL = 10_000_000.0  # Rs 1 crore
+RF_SERIES = "IN_3M"  # India 3-month rate (OECD via FRED), see docs/STATISTICS.md
+N_BOOT = 5000
 
 STRATEGIES: list[dict[str, Any]] = [
     {
@@ -68,6 +71,8 @@ STRATEGIES: list[dict[str, Any]] = [
         },
         "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
         "sweep": {"fast": [20, 50, 100], "slow": [100, 200, 300]},
+        "benchmarks": ["equal_weight_nifty50", "nifty50_etf_total_return"],
+        "pit": True,
     },
     {
         "key": "xs_momentum_nifty50",
@@ -75,6 +80,8 @@ STRATEGIES: list[dict[str, Any]] = [
         "config": {"strategy": "xs_momentum", "symbols": ["NIFTY50"]},
         "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
         "sweep": {"lookback": [63, 126, 252], "skip": [0, 21], "rebalance_every": [21, 63]},
+        "benchmarks": ["equal_weight_nifty50", "nifty50_etf_total_return"],
+        "pit": True,
     },
     {
         "key": "zscore_reversion_nifty50",
@@ -82,6 +89,8 @@ STRATEGIES: list[dict[str, Any]] = [
         "config": {"strategy": "zscore_reversion", "symbols": ["NIFTY50"]},
         "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
         "sweep": {"lookback": [10, 20, 40], "entry_z": [1.5, 2.0, 2.5]},
+        "benchmarks": ["equal_weight_nifty50", "nifty50_etf_total_return"],
+        "pit": True,
     },
     {
         "key": "index_futures_trend",
@@ -90,6 +99,7 @@ STRATEGIES: list[dict[str, Any]] = [
         "period": (FUT_START, FUT_END, FUT_IS_END, FUT_OOS_START, FUT_LIVE),
         "sweep": {"fast": [10, 20, 30], "slow": [50, 75, 100]},
         "futures": True,
+        "benchmarks": ["buy_and_hold_nifty_futures"],
     },
 ]
 BENCHMARKS: list[dict[str, Any]] = [
@@ -98,10 +108,20 @@ BENCHMARKS: list[dict[str, Any]] = [
         "universe": "NIFTY50 (current constituents), monthly rebalanced",
         "config": {"strategy": "equal_weight", "symbols": ["NIFTY50"]},
         "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
+        "pit": True,
+    },
+    {
+        "key": "nifty50_etf_total_return",
+        "universe": "NIFTYBEES.NS (NIFTY 50 ETF, distributions reinvested), topped up monthly",
+        # equal_weight on one symbol = hold it and top up monthly. A one-shot buy-and-hold is
+        # left ~28% uninvested: early NIFTYBEES volume caps the first order (10% participation)
+        # and the unfilled DAY remainder is never re-sent.
+        "config": {"strategy": "equal_weight", "symbols": ["NIFTYBEES.NS"]},
+        "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
     },
     {
         "key": "buy_and_hold_nifty_index",
-        "universe": "^NSEI (price index, no dividends)",
+        "universe": "^NSEI (price index, no dividends: reference only)",
         "config": {"strategy": "buy_and_hold", "symbols": ["^NSEI"]},
         "period": (EQ_START, EQ_END, EQ_IS_END, EQ_OOS_START, EQ_LIVE),
     },
@@ -139,6 +159,8 @@ KEEP = [
     "n_orders",
     "n_fills",
     "n_rejected",
+    "sharpe_rf0",
+    "rf_annual_mean",
 ]
 
 
@@ -233,17 +255,19 @@ def data_summary(
     }
 
 
-def run_one(spec: dict[str, Any], store: LocalStore, *, research: bool) -> dict[str, Any]:
+def run_one(
+    spec: dict[str, Any], store: LocalStore, rf: pd.Series, *, research: bool
+) -> dict[str, Any]:
     start, end, is_end, oos_start, live = spec["period"]
     cfg = BacktestConfig(
         **spec["config"], start=start, end=end, initial_capital=CAPITAL, label=spec["key"]
     )
     frames = store.load_many(resolve_symbols(cfg.symbols), start, end)
     t0 = time.perf_counter()
-    win = evaluate_window(cfg, frames, live, end)
+    win = evaluate_window(cfg, frames, live, end, rf=rf)
     full = win.result
     log.info("full run", extra={"key": spec["key"], "s": round(time.perf_counter() - t0, 2)})
-    r = win.returns.to_numpy()
+    r = win.excess_returns.to_numpy()
     fills = full.fills
     in_win = fills[fills["timestamp"] >= pd.Timestamp(live)] if len(fills) else fills
     out: dict[str, Any] = {
@@ -264,6 +288,10 @@ def run_one(spec: dict[str, Any], store: LocalStore, *, research: bool) -> dict[
             for k in ("brokerage", "stt", "exchange", "sebi", "stamp", "gst")
         },
         "roll_fills": int(in_win["is_roll"].sum()) if len(in_win) else 0,
+        "interest_in_window": float(
+            full.equity_curve.loc[pd.Timestamp(live) : pd.Timestamp(end), "interest"].sum()
+        ),
+        "margin_calls": full.metrics.get("n_margin_calls"),
     }
     nocost = evaluate_window(
         cfg.model_copy(
@@ -272,27 +300,97 @@ def run_one(spec: dict[str, Any], store: LocalStore, *, research: bool) -> dict[
         frames,
         live,
         end,
+        rf=rf,
     )
     out["frictionless"] = pick(nocost.metrics)
-    is_w = evaluate_window(cfg, frames, live, is_end)
-    oos_w = evaluate_window(cfg, frames, oos_start, end)
+    is_w = evaluate_window(cfg, frames, live, is_end, rf=rf)
+    oos_w = evaluate_window(cfg, frames, oos_start, end, rf=rf)
     out["in_sample"] = {"window": [live, is_end], **pick(is_w.metrics)}
     out["out_of_sample"] = {"window": [oos_start, end], **pick(oos_w.metrics)}
     out["capacity"] = participation_stats(in_win, frames, CAPITAL)
-    out["_returns"] = win.returns
-    if research and "sweep" in spec:
-        sw = run_sweep(cfg, spec["sweep"], frames, live, is_end, seed=cfg.seed)
-        best_cfg = cfg.model_copy(update={"params": {**cfg.params, **sw.best_params}})
-        best_oos = evaluate_window(best_cfg, frames, oos_start, end)
-        out["sweep"] = {
-            "grid": spec["sweep"],
-            "selection_window": [live, is_end],
-            **sw.summary(),
-            "trials": sw.trials.drop(columns=["error"]).to_dict("records"),
-            "best_params_oos": {"window": [oos_start, end], **pick(best_oos.metrics)},
-        }
-        out["cost_sensitivity"] = cost_sensitivity(cfg, frames, window=(live, end))
+    out["_returns"] = {
+        "full": win.excess_returns,
+        "is": is_w.excess_returns,
+        "oos": oos_w.excess_returns,
+    }
+    out["_cfg"] = cfg
+    out["_frames"] = frames
     return out
+
+
+def research_one(
+    spec: dict[str, Any], res: dict[str, Any], rf: pd.Series, bench_is: pd.Series | None
+) -> None:
+    """Sweep on the in-sample window (with active-return deflation against the primary
+    benchmark), IS-best parameters out of sample, and cost sensitivity."""
+    _start, end, is_end, oos_start, live = spec["period"]
+    cfg, frames = res["_cfg"], res["_frames"]
+    sw = run_sweep(
+        cfg, spec["sweep"], frames, live, is_end, seed=cfg.seed, rf=rf, benchmark=bench_is
+    )
+    best_cfg = cfg.model_copy(update={"params": {**cfg.params, **sw.best_params}})
+    best_oos = evaluate_window(best_cfg, frames, oos_start, end, rf=rf)
+    res["sweep"] = {
+        "grid": spec["sweep"],
+        "selection_window": [live, is_end],
+        **sw.summary(),
+        "trials": sw.trials.drop(columns=["error"]).to_dict("records"),
+        "best_params_oos": {"window": [oos_start, end], **pick(best_oos.metrics)},
+    }
+    res["cost_sensitivity"] = cost_sensitivity(cfg, frames, window=(live, end), rf=rf)
+
+
+def paired_tests(res: dict[str, Any], bench: dict[str, Any], seed: int) -> dict[str, Any]:
+    """Paired stationary bootstrap of strategy vs benchmark, full window and OOS."""
+    out: dict[str, Any] = {"benchmark": bench["key"]}
+    for part in ("full", "oos"):
+        a, b = res["_returns"][part], bench["_returns"][part]
+        both = pd.concat([a, b], axis=1, join="inner").dropna()
+        t = paired_bootstrap(
+            both.iloc[:, 0].to_numpy(), both.iloc[:, 1].to_numpy(), n_boot=N_BOOT, seed=seed
+        )
+        out[part] = {
+            "start": str(both.index[0].date()),
+            "end": str(both.index[-1].date()),
+            **t.as_dict(),
+        }
+    return out
+
+
+def pit_sensitivity(spec: dict[str, Any], store: LocalStore, rf: pd.Series) -> dict[str, Any]:
+    """Same strategy on the point-in-time NIFTY 50 (every past member, held only while a
+    member) instead of today's constituents. Members without Yahoo data are missing."""
+    start, end, _is_end, oos_start, live = spec["period"]
+    cfg = BacktestConfig(
+        **{**spec["config"], "symbols": ["NIFTY50_EVER"]},
+        universe_filter="nifty50_pit",
+        start=start,
+        end=end,
+        initial_capital=CAPITAL,
+        label=spec["key"] + "_pit",
+    )
+    tickers = resolve_symbols(cfg.symbols)
+    have = [s for s in tickers if store.has(s)]
+    frames = store.load_many(have, start, end)
+    win = evaluate_window(cfg, frames, live, end, rf=rf)
+    oos_w = evaluate_window(cfg, frames, oos_start, end, rf=rf)
+    days = pd.bdate_range(live, end)
+    member = nifty50_membership(days)
+    has_data = pd.DataFrame(
+        {s: member.index.isin(frames[s].index) if s in frames else False for s in member},
+        index=days,
+    )
+    covered = float((member & has_data).to_numpy().sum() / member.to_numpy().sum())
+    return {
+        "universe": "point-in-time NIFTY 50 (members only while in the index)",
+        "tickers_ever_member": len(tickers),
+        "tickers_with_data": len(have),
+        "missing_tickers": sorted(set(tickers) - set(have)),
+        "member_day_coverage": covered,
+        "full": pick(win.metrics),
+        "out_of_sample": {"window": [oos_start, end], **pick(oos_w.metrics)},
+        "_returns": {"full": win.excess_returns, "oos": oos_w.excess_returns},
+    }
 
 
 def runtime_benchmark(store: LocalStore, repeats: int) -> dict[str, Any]:
@@ -308,7 +406,7 @@ def runtime_benchmark(store: LocalStore, repeats: int) -> dict[str, Any]:
     res: BacktestResult | None = None
     for _ in range(repeats):
         t0 = time.perf_counter()
-        res = run_backtest(cfg, frames=frames)
+        res = run_backtest(cfg, frames=frames, rf=store.load_rates(RF_SERIES))
         totals.append(time.perf_counter() - t0)
         engine.append(res.engine_runtime_s)
     assert res is not None
@@ -350,8 +448,8 @@ def futures_lot_sizes(root: Path) -> dict[str, Any]:
 
 def carry_vs_spot(store: LocalStore) -> dict[str, Any]:
     """Measured gap between the index and its (forward-adjusted) continuous future over the
-    futures scoring window. The engine credits no interest on idle collateral, so futures
-    returns lag spot by roughly this cost of carry."""
+    futures scoring window: the cost of carry embedded in the futures price. The engine now
+    credits the risk-free rate on cash posted as collateral, which offsets most of it."""
     out = {}
     for fut, spot in (("NIFTY_FUT", "^NSEI"), ("BANKNIFTY_FUT", "^NSEBANK")):
         f = store.load(fut, FUT_LIVE, FUT_END)["close"]
@@ -429,21 +527,67 @@ def main(argv: list[str] | None = None) -> int:
             "carry_vs_spot": carry_vs_spot(store),
         }
 
-    results, pool = [], AlphaPool()
+    rf = store.load_rates(RF_SERIES)
+    report["risk_free"] = {
+        "series": RF_SERIES,
+        "source": manifest.get("rates", {}).get("source"),
+        "fred_id": manifest.get("rates", {}).get("series"),
+        "overrides_pct": manifest.get("rates", {}).get("overrides_pct"),
+        "lag_months": manifest.get("rates", {}).get("lag_months"),
+        "interest_on_cash": True,
+    }
+    research = not args.no_research
+    runs: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
     for spec in STRATEGIES + BENCHMARKS:
         if spec.get("futures") and not have_futures:
             results.append({"key": spec["key"], "skipped": "futures data not available"})
             continue
-        res = run_one(spec, store, research=not args.no_research and spec in STRATEGIES)
-        rets = res.pop("_returns")
-        if spec in STRATEGIES:
-            pool.add(spec["key"], rets)
-        else:
-            pool_bench = rets
-            res["is_benchmark"] = True
-            if spec["key"] == "buy_and_hold_nifty_index":
-                report["_nifty_bh"] = pool_bench
+        res = run_one(spec, store, rf, research=research)
+        res["is_benchmark"] = spec in BENCHMARKS
+        runs[spec["key"]] = res
         results.append(res)
+
+    pit_runs: dict[str, dict[str, Any]] = {}
+    for spec in STRATEGIES + BENCHMARKS:
+        key = spec["key"]
+        if key not in runs:
+            continue
+        res = runs[key]
+        if spec in STRATEGIES:
+            res["vs_benchmarks"] = [
+                paired_tests(res, runs[b], seed=res["_cfg"].seed)
+                for b in spec.get("benchmarks", [])
+                if b in runs
+            ]
+            if research and "sweep" in spec:
+                primary = runs.get(spec.get("benchmarks", [None])[0] or "")
+                research_one(spec, res, rf, primary["_returns"]["is"] if primary else None)
+        if spec.get("pit") and research:
+            pit_runs[key] = pit_sensitivity(spec, store, rf)
+            log.info("pit run", extra={"key": key})
+    if "equal_weight_nifty50" in pit_runs:
+        bench_pit = {
+            "key": "equal_weight_nifty50 (point-in-time)",
+            "_returns": pit_runs["equal_weight_nifty50"]["_returns"],
+        }
+        for key, pr in pit_runs.items():
+            if key != "equal_weight_nifty50":
+                pr["vs_benchmark"] = paired_tests(pr, bench_pit, seed=42)
+    for pr in pit_runs.values():
+        pr.pop("_returns", None)
+    report["survivorship"] = pit_runs
+
+    pool = AlphaPool()
+    for spec in STRATEGIES:
+        if spec["key"] in runs:
+            pool.add(spec["key"], runs[spec["key"]]["_returns"]["full"])
+    etf = runs.get("nifty50_etf_total_return")
+    if etf is not None:
+        report["_nifty_bh"] = etf["_returns"]["full"]
+    for res in runs.values():
+        for k in ("_returns", "_cfg", "_frames"):
+            res.pop(k, None)
     report["strategies"] = results
 
     # alpha pool on the common (futures) period
@@ -471,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
             "overlap_days": len(frame),
             "correlation": corr.round(4).to_dict(),
             "marginal": marg,
-            "corr_to_nifty_index": corr_to_nifty,
+            "corr_to_nifty_etf": corr_to_nifty,
         }
     report.pop("_nifty_bh", None)
 
@@ -491,6 +635,7 @@ def main(argv: list[str] | None = None) -> int:
                 train_years=2,
                 test_years=1,
                 data_start=FUT_LIVE,
+                rf=rf,
             ).summary()
         base = BacktestConfig(strategy="xs_momentum", symbols=["NIFTY50"], initial_capital=CAPITAL)
         ef = store.load_many(eq_syms, EQ_START, EQ_END)
@@ -501,6 +646,7 @@ def main(argv: list[str] | None = None) -> int:
             train_years=3,
             test_years=1,
             data_start=EQ_LIVE,
+            rf=rf,
         ).summary()
         report["walk_forward"] = wf
 

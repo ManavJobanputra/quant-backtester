@@ -30,7 +30,10 @@ EXEC_FIELDS = (
     "roll_from_open",
     "lot_size",
 )
-DEFAULT_FIELDS = (*PRICE_FIELDS, *EXEC_FIELDS)
+#: Optional point-in-time universe membership (1 = in the index on that date). Strategies
+#: may read it; the engine also masks the scores of non-members (see Engine._on_signal).
+UNIVERSE_FIELD = "in_index"
+DEFAULT_FIELDS = (*PRICE_FIELDS, *EXEC_FIELDS, UNIVERSE_FIELD)
 
 
 class LookAheadError(RuntimeError):

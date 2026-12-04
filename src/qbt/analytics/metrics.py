@@ -1,7 +1,11 @@
 """Performance metrics computed from an equity curve.
 
-Conventions: daily bars, 252 sessions per year, simple returns, risk-free rate 0
-unless given (Sharpe is then an excess-over-cash Sharpe only if ``rf`` is set).
+Conventions: daily bars, 252 sessions per year, simple returns.
+
+Risk-free rate: ``compute_metrics`` takes ``rf`` as either a constant *annual* rate or a
+*daily* return series indexed by session (``qbt.data.rates``). ``sharpe``, ``sortino``
+and everything derived from them are then computed on excess returns ``r_t - rf_t``;
+``sharpe_rf0`` keeps the zero-rate figure so the effect of the risk-free rate is visible.
 """
 
 from __future__ import annotations
@@ -14,10 +18,37 @@ import pandas as pd
 
 PERIODS_PER_YEAR = 252
 
+#: A risk-free input: constant annual rate (e.g. ``0.065``) or a daily return series.
+RiskFree = float | pd.Series
+
 
 def returns_from_equity(equity: pd.Series) -> pd.Series:
     r = equity.pct_change().dropna()
     return r.replace([np.inf, -np.inf], np.nan).dropna()
+
+
+def rf_daily_for(index: pd.Index, rf: RiskFree, periods: int = PERIODS_PER_YEAR) -> pd.Series:
+    """Daily risk-free return on each date of ``index``.
+
+    A constant annual rate becomes ``(1 + rf) ** (1 / periods) - 1`` per session. A series
+    is aligned to ``index`` by carrying the last known value forward (dates before the
+    first observation take the first value).
+    """
+    idx = pd.DatetimeIndex(index)
+    if isinstance(rf, pd.Series):
+        s = rf.sort_index()
+        s.index = pd.DatetimeIndex(s.index)
+        out = s.reindex(s.index.union(idx)).ffill().bfill().reindex(idx)
+        return out.astype(float)
+    daily = (1.0 + float(rf)) ** (1.0 / periods) - 1.0
+    return pd.Series(daily, index=idx, dtype=float)
+
+
+def excess_returns(returns: pd.Series, rf: RiskFree) -> pd.Series:
+    """``returns - rf`` on the same dates (``rf`` as in :func:`rf_daily_for`)."""
+    if isinstance(rf, int | float) and rf == 0:
+        return returns
+    return returns - rf_daily_for(returns.index, rf)
 
 
 def sharpe_ratio(
@@ -84,10 +115,12 @@ def annual_turnover(curve: pd.DataFrame, periods: int = PERIODS_PER_YEAR) -> flo
 
 
 def compute_metrics(
-    curve: pd.DataFrame, trades: pd.DataFrame | None = None, rf: float = 0.0
+    curve: pd.DataFrame, trades: pd.DataFrame | None = None, rf: RiskFree = 0.0
 ) -> dict[str, Any]:
     eq = curve["equity"]
-    r = returns_from_equity(eq)
+    r_raw = returns_from_equity(eq)
+    r = excess_returns(r_raw, rf)
+    rf_d = rf_daily_for(r_raw.index, rf) if len(r_raw) else pd.Series(dtype=float)
     out: dict[str, Any] = {
         "start": str(eq.index[0].date()) if len(eq) else None,
         "end": str(eq.index[-1].date()) if len(eq) else None,
@@ -96,11 +129,15 @@ def compute_metrics(
         "final_equity": float(eq.iloc[-1]) if len(eq) else float("nan"),
         "total_return": float(eq.iloc[-1] / eq.iloc[0] - 1) if len(eq) else float("nan"),
         "cagr": cagr(eq),
-        "ann_vol": float(r.std(ddof=1) * math.sqrt(PERIODS_PER_YEAR))
-        if len(r) > 1
+        "ann_vol": float(r_raw.std(ddof=1) * math.sqrt(PERIODS_PER_YEAR))
+        if len(r_raw) > 1
         else float("nan"),
-        "sharpe": sharpe_ratio(r, rf),
-        "sortino": sortino_ratio(r, rf),
+        "sharpe": sharpe_ratio(r),
+        "sharpe_rf0": sharpe_ratio(r_raw),
+        "sortino": sortino_ratio(r),
+        "rf_annual_mean": float((1 + rf_d.mean()) ** PERIODS_PER_YEAR - 1)
+        if len(rf_d)
+        else float("nan"),
         "max_drawdown": max_drawdown(eq),
         "max_drawdown_bars": max_drawdown_duration(eq),
         "annual_turnover": annual_turnover(curve),

@@ -33,18 +33,46 @@ trade = st.tuples(
 @SET
 @given(
     trades=st.lists(trade, min_size=1, max_size=40),
-    marks=st.dictionaries(st.sampled_from(["X", "Y", "FUT"]), st.floats(1.0, 2000.0), max_size=3),
+    marks=st.lists(
+        st.dictionaries(st.sampled_from(["X", "Y", "FUT"]), st.floats(1.0, 2000.0), max_size=3),
+        min_size=1,
+        max_size=40,
+    ),
+    rates=st.lists(st.floats(-0.001, 0.001), min_size=1, max_size=40),
 )
-def test_value_conservation_identity(trades, marks) -> None:  # type: ignore[no-untyped-def]
-    """equity == cash + marked positions == initial + realised + unrealised - costs."""
+def test_value_conservation_identity(trades, marks, rates) -> None:  # type: ignore[no-untyped-def]
+    """Accounting identity under fills, marks, daily futures settlement and interest.
+
+    equity == cash + cash-funded market value + unsettled futures PnL
+           == initial + realised + unrealised - costs + interest
+    (Changed deliberately when futures moved to variation-margin settlement: futures
+    notional no longer passes through cash, so ``cash + market_value`` is not equity.)
+    """
     p = Portfolio(1_000_000, instruments())
     for i, (sym, side, qty, px, cost) in enumerate(trades):
         p.on_fill(fill(sym, side, qty, px, fill_id=i, cost=cost))
-    p.mark(marks)
+        p.mark(marks[i % len(marks)])
+        if i % 2:
+            p.settle()
+            p.accrue_interest(rates[i % len(rates)])
     eq = p.equity()
-    assert abs(eq - (p.cash + p.market_value())) < 1e-6 * max(1.0, abs(eq))
-    rhs = p.initial_cash + p.realised_pnl() + p.unrealised_pnl() - p.total_costs
+    cash_funded = sum(
+        q * p.last_price.get(s, p.positions[s].avg_price)
+        for s, q in p.holdings().items()
+        if not p.instrument(s).uses_margin
+    )
+    unsettled = sum(
+        q
+        * (p.last_price.get(s, p.positions[s].avg_price) - p.positions[s].settle_price)
+        * p.instrument(s).multiplier
+        for s, q in p.holdings().items()
+        if p.instrument(s).uses_margin
+    )
+    assert abs(eq - (p.cash + cash_funded + unsettled)) < 1e-6 * max(1.0, abs(eq))
+    rhs = p.initial_cash + p.realised_pnl() + p.unrealised_pnl() - p.total_costs + p.interest
     assert abs(eq - rhs) < 1e-6 * max(1.0, abs(eq), abs(rhs))
+    p.settle()
+    assert abs(p.equity() - (p.cash + cash_funded)) < 1e-6 * max(1.0, abs(eq))
 
 
 @SET

@@ -11,6 +11,13 @@ Rules
 ``nan_price``             (hard)  any of OHLC is NaN
 ``ohlc_inconsistent``     (hard)  high < max(open, close) or low > min(open, close) or low > high
 ``negative_volume``       (hard)  volume < 0
+``scale_glitch``          (hard)  a run of <= 5 bars at a different price scale (jump of > 5x
+                                  that reverses), e.g. NIFTYBEES.NS on 2019-12-19/20 printed
+                                  at 1/10 of the surrounding prices around a unit split
+``stale_no_trade``        (hard)  volume == 0 and open == high == low == close: no trade printed.
+                                  Yahoo fills exchange holidays and missing days with such
+                                  flat bars (e.g. 2026-01-15, a holiday; 2025-03-18, a normal
+                                  session missing from the source). They are not prices.
 ``missing_session``       (soft)  calendar session with no bar
 ``extra_session``         (soft)  bar on a non-session day (weekend/holiday)
 ``outlier_return``        (soft)  |log return| above ``max_abs_log_return``
@@ -31,8 +38,41 @@ HARD_RULES = frozenset(
         "nan_price",
         "ohlc_inconsistent",
         "negative_volume",
+        "stale_no_trade",
+        "scale_glitch",
     }
 )
+
+
+def _scale_glitch(df: pd.DataFrame, factor: float = 5.0, max_run: int = 5) -> np.ndarray:
+    """Rows inside a short run whose close sits ``> factor``x away from the closes just
+    before and just after the run (which agree with each other within 50%)."""
+    c = df["close"].astype(float).to_numpy() if "close" in df.columns else np.array([])
+    out = np.zeros(len(c), dtype=bool)
+    lim = np.log(factor)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lc = np.log(c)
+    i = 1
+    while i < len(c):
+        if np.isfinite(lc[i]) and np.isfinite(lc[i - 1]) and abs(lc[i] - lc[i - 1]) > lim:
+            for k in range(i + 1, min(i + 1 + max_run, len(c))):
+                back = abs(lc[k] - lc[k - 1]) > lim
+                if back and abs(lc[k] - lc[i - 1]) < np.log(1.5):
+                    out[i:k] = True
+                    i = k
+                    break
+        i += 1
+    return out
+
+
+def _stale_no_trade(df: pd.DataFrame) -> np.ndarray:
+    if "volume" not in df.columns or df.empty:
+        return np.zeros(len(df), dtype=bool)
+    o, h, lo, c = (df[k].astype(float).to_numpy() for k in ("open", "high", "low", "close"))
+    v = df["volume"].astype(float).to_numpy()
+    with np.errstate(invalid="ignore"):
+        out: np.ndarray = (v == 0) & (o == h) & (h == lo) & (lo == c)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +154,10 @@ def validate_ohlcv(
     if "volume" in df.columns:
         for ts in idx[(df["volume"].astype(float) < 0).to_numpy()]:
             issues.append(Issue("negative_volume", symbol, _ts(ts), "volume < 0"))
+        for ts in idx[_scale_glitch(df)]:
+            issues.append(Issue("scale_glitch", symbol, _ts(ts), "price at a different scale"))
+        for ts in idx[_stale_no_trade(df)]:
+            issues.append(Issue("stale_no_trade", symbol, _ts(ts), "flat bar with zero volume"))
 
     if len(df) > 1:
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -160,6 +204,8 @@ def clean_ohlcv(
     good &= (h >= np.maximum(o, c) - 1e-9) & (lo <= np.minimum(o, c) + 1e-9)
     if "volume" in out.columns:
         good &= ~(out["volume"].astype(float) < 0)
+        good &= ~_stale_no_trade(out)
+    good &= ~_scale_glitch(out)
     return out[good], rep
 
 

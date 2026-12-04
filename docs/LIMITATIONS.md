@@ -2,79 +2,128 @@
 
 ## Data
 
-* **Daily (EOD) bars only.** Free sources give end-of-day data. Fills are simulated at the next
-  session's open (or at a limit/stop level touched during that session). There is no intraday
-  path, queue position, spread or order-book modelling. Limit fills assume execution whenever
-  the price trades through the level (optimistic: no adverse selection).
-* **Survivorship bias.** The NIFTY 50 universe is the list of *current* constituents fetched on
-  2026-12-04, applied back to 2015. Historical membership changes are not modelled because no
-  free, stable, machine-readable history exists. Equity strategy returns are biased upward;
-  `equal_weight_nifty50` (same biased universe) is the fair comparison.
+* **Daily (EOD) bars only.** Fills are simulated at the next session's open, or at a limit/stop
+  level reached during that session. There is no intraday path, queue position, spread or
+  order-book model.
+* **Survivorship bias.**
+  * **Default universe:** today's NIFTY 50 list, applied back to 2015, which biases equity
+    returns upward. The fair comparison is the same-universe `equal_weight_nifty50` benchmark.
+  * **Point-in-time alternative:** a universe rebuilt from dated NSE Indices change notices
+    (see `docs/DATA_AND_COSTS.md`); RESULTS.md shows both.
+  * **The point-in-time fix is partial:**
+    * Five former members have no Yahoo history (CAIRN, HDFC, IDFC, LTIM, TATAMTRDVR), so about
+      7% of member-days are missing (measured in RESULTS.md). HDFC Ltd, a large weight until
+      its 2023 merger, is among them.
+    * Temporary inclusions of demerged entities are omitted.
+    * Membership uses equal weights, not index (free-float market-cap) weights.
 * **Late listings.** Some current constituents have no Yahoo history at the start date and enter
   the universe when their data starts (listed in RESULTS.md).
-* **Adjusted prices.** Equity OHLC are split/dividend adjusted by Yahoo (`auto_adjust=True`):
-  dividends are reinvested in the price series, and no dividend tax is applied. Adjusted price
-  levels are not the prices that traded, so lot/participation calculations on old data are
-  approximate. Yahoo volumes are taken as given.
-* **Price index benchmark.** `^NSEI` excludes dividends; it understates a NIFTY ETF's total return.
-* **Calendar.** The NSE session calendar is approximated by `^NSEI` bars on Yahoo, which are
-  missing a handful of genuine sessions (e.g. some 1 January sessions and Muhurat sessions);
-  these show up as soft `extra_session` validation flags on stocks.
-* **Futures continuous series.** Front month, rolled when fewer than 3 weekdays remain to
-  expiry (exchange holidays are not in the weekday count). Execution, sizing, costs and margin
-  use the traded prices of the active contract; a roll is two real trades at the roll day's
-  open (old contract out, new contract in). Signals use a *forward* ratio-adjusted series, so no
-  signal depends on a roll that has not happened yet. A real roll is usually executed as a
-  calendar spread; here the two legs are filled at each contract's open with slippage on both.
-  If a position is also exited on a roll day, it pays the roll round trip and the exit
-  (slightly conservative).
-* **One static lot size per futures contract for order rounding** (the lot in force on the
-  last fetched day: NIFTY 65, BANKNIFTY 30). Historical lots differed (observed: NIFTY 25/75/65,
-  BANKNIFTY 15/30/35 since July 2024; the legacy bhavcopy has no lot column). Positions are
-  sized by notional, so this changes rounding granularity, not exposure. The participation cap
-  uses the lot in force on each day when the data has it, else the static lot.
-* **Bhavcopy gaps.** Any day NSE refused to serve after retries is listed in RESULTS.md and
-  skipped (the continuous series simply has no bar that day).
+* **Adjusted prices.**
+  * **What Yahoo adjusts.** Equity OHLC are split- and dividend-adjusted (`auto_adjust=True`):
+    dividends are reinvested in the price series, and no dividend tax is applied.
+  * **Signals are unaffected.** Every reference signal is scale-invariant within its window.
+  * **Sizing is approximate.** Share counts, lot rounding and participation use adjusted
+    levels, so they are approximate for old data. Yahoo volumes are taken as given.
+* **Data repairs.** Flat zero-volume bars and short scale glitches are dropped by validation
+  rules, not patched. Other Yahoo errors that look like real prices would pass through
+  (outlier returns are flagged, not dropped).
+* **Calendar.**
+  * Validation approximates the NSE session calendar with `^NSEI` bars from Yahoo.
+  * Only Muhurat sessions are treated as special sessions.
+* **Total-return benchmark.**
+  * NIFTYBEES is an ETF: its returns include fees and tracking error.
+  * The official NIFTY 50 TRI is not used, because its publisher's terms forbid automated
+    collection.
+  * `^NSEI` excludes dividends and is shown only as a reference.
+* **Futures continuous series.**
+  * Front month, rolled when fewer than 3 weekdays remain to expiry. Exchange holidays are not
+    in the weekday count.
+  * A roll is two fills at each contract's open, with slippage on both legs. A real roll is
+    usually a calendar spread.
+  * Exiting on a roll day pays the roll round trip as well as the exit (slightly conservative).
+* **One static lot size per futures contract for order rounding** (NIFTY 65, BANKNIFTY 30).
+  Positions are sized by notional, so this changes rounding granularity, not exposure.
+* **Bhavcopy gaps.** Days NSE refused to serve after retries are listed in RESULTS.md and
+  skipped.
 
 ## Costs and execution
 
-* Cost rates are a dated schedule compiled on 2026-12-04 from public sources
-  (`src/qbt/config/nse_costs.toml`); pre-2023 exchange charges and pre-2020 stamp duty are
-  approximated by the earliest schedule; one exchange-charge figure is flagged unverified.
-* Brokerage models a discount broker (₹0 equity delivery; min(₹20, 0.03%) per F&O order).
-* Slippage default: 5 bps per fill; a square-root impact model is available. Neither is
-  calibrated to Indian market microstructure data. The participation cap (10% by default) and
-  the impact model use the *previous* session's volume, since a day's volume is unknown at its
-  open.
-* No borrowing costs, no interest on idle cash, no margin interest, no short-selling of cash
-  equities (by design: not generally available overnight in India).
-* **Futures collateral earns nothing.** A futures account keeps most of its capital in cash or
-  liquid funds earning the money-market rate; the futures price embeds that rate as cost of
-  carry. Because the engine credits 0% on cash, absolute futures returns are understated by
-  roughly the carry (measured spot-vs-futures gap in RESULTS.md). Futures strategies should be
-  compared with the futures buy-and-hold benchmark, which shares the same accounting.
-* Futures margin is a constraint (12% of notional, static), not a cash flow; no SPAN/exposure
-  margin model, no mark-to-market cash settlement timing.
+* Cost rates were audited against NSE/SEBI circulars and the GST notification on 2026-12-04.
+  The remaining unverified items are listed in `docs/DATA_AND_COSTS.md`:
+  * stamp duty before 2020-07-01;
+  * the start date of the pre-2021 exchange slabs;
+  * pre-2017 service tax (secondary sources).
+* Brokerage models one discount broker's published tariff.
+* Clearing charges, DP charges and the 2023–2026 IPFT contribution are not modelled.
+* **Slippage** is 5 bps per fill by default; a square-root impact model is also available.
+  Neither is calibrated to Indian microstructure data.
+* **Participation caps** use the previous session's volume.
+* **Limit orders** need a one-tick trade-through by default. A trade-through proves that some
+  volume traded at a better price, not that a resting order would have been filled; there is
+  no adverse-selection model.
+* **Cancel-replace on every signal.**
+  * Each new signal cancels all working orders before sending new ones.
+  * With `latency_bars > 1` and a strategy that rebalances every bar, orders are cancelled
+    before they become eligible, so the strategy never trades.
+  * The reference runs use latency 1, where this cannot happen.
+* **Futures margin.**
+  * Variation margin is settled daily, and initial margin is a static 12% of notional, not
+    SPAN plus exposure margin.
+  * Maintenance margin equals initial margin by default, and a margin call liquidates at the
+    next open.
+  * Cash collateral earns the risk-free rate. A real broker may pay less on cash, or accept
+    pledged securities with a haircut.
+* **No short-selling of cash equities** (by design: not generally available overnight in India),
+  and no borrowing.
 
 ## Research methodology
 
-* In-sample/out-of-sample splits are fixed dates chosen before results were seen, but
-  full-period results of the reference strategies were seen while building the engine (during
-  development smoke tests); the reference strategies are textbook ideas with textbook default
-  parameters to limit this. Every reported strategy and benchmark is scored from a common
-  "live" date after the longest warm-up (equities 2016-04-01, futures 2020-04-01).
-* The deflated Sharpe ratio uses the variance of trial Sharpes within each sweep as the noise
-  dispersion and treats the trials as independent. Grid trials are correlated: that overstates
-  the number of independent trials (conservative) but also shrinks the cross-trial variance
-  (anti-conservative), so the net direction of the error is not known.
-* The capacity figure is a linear extrapolation of participation in daily volume.
-* Sharpe ratios use a zero risk-free rate; Indian T-bill yields were ~4-7% over the sample, so
-  excess-return Sharpe ratios would be lower.
+* **Fixed splits.** In-sample/out-of-sample split dates were fixed before results were seen.
+  But full-period results of the reference strategies were seen while building the engine; the
+  strategies are textbook ideas with textbook default parameters, which limits the damage.
+* **Common live date.** Every reported strategy and benchmark is scored from the same live date,
+  after the longest warm-up.
+* **Risk-free rate.** It is a monthly interbank series with a one-month lag; two months are
+  interpolated. Sharpe ratios are excess-of-rf; rf=0 figures are shown for comparison.
+* **DSR.**
+  * The noise dispersion is estimated from the same correlated grid trials.
+  * The effective trial count is a heuristic (eigenvalue participation ratio).
+  * DSR near 1 on a survivorship-biased universe is not evidence of alpha; see
+    `docs/STATISTICS.md`.
+* **Multiple testing.** Many paired tests are reported (strategies × benchmarks × windows)
+  without a family-wise correction.
+* **Bootstrap block length** (mean 20 days) is assumed, not estimated.
+* **Capacity** is a linear extrapolation of participation in daily volume.
 
 ## Engineering
 
-* The API runs backtests in a thread pool inside the web process; a running backtest cannot be
-  cancelled, and in-flight jobs are lost if the process stops (status stays `running`).
-* SQLite is appropriate for a single node; there is no authentication on the API.
-* Performance: a pure-Python event loop (~2 s for 50 stocks × 12 years of daily bars on an
-  Apple M1, see RESULTS.md). Large sweeps are slow compared with vectorised engines.
+* **API process.** The API runs backtests in a thread pool inside the web process. A running
+  backtest cannot be cancelled. Runs interrupted by a restart are marked failed when the
+  service starts.
+* **Single node, no auth.** SQLite is appropriate for a single node, and the API has no
+  authentication.
+* **Speed.** The event loop is pure Python; runtime is in RESULTS.md. Large sweeps are slow
+  compared with vectorised engines.
+* **No options.** NIFTY/BANKNIFTY options were not added: the cached bhavcopy holds index
+  futures only, and a correct options model needs EOD settlement prices for every strike,
+  exercise-vs-premium STT and expiry cash settlement (see `docs/DECISIONS.md`).
+
+## Known weaknesses (self-review)
+
+Ranked by how much they could change a conclusion:
+
+1. **Survivorship.** Only partly fixed (see above). Conclusions that hold on both universes are
+   the reliable ones.
+2. **Statistical power.** About 10 years of daily data cannot confirm a small edge. Most
+   strategy-vs-benchmark tests are "not distinguishable".
+3. **Execution realism.** Daily bars with next-open fills, uncalibrated slippage and no market
+   impact feedback.
+4. **Static futures margin and lots**, and no SPAN model.
+5. **Benchmark construction.** NIFTYBEES (fees, tracking error) instead of the official TRI;
+   equal-weight rather than index weights for the same-universe benchmark.
+6. **Cost schedule.** Mostly verified; the residual unverified items are early-period details.
+7. **Selection by the author.** Strategy ideas and defaults are textbook, but the author saw
+   full-period results.
+8. **Adjusted-price levels** used for sizing old trades.
+9. **Cancel-replace semantics** with latency > 1 (above).
+10. **Operational simplicity of the API** (in-process jobs, no auth).

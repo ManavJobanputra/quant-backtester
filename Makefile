@@ -4,7 +4,7 @@ VENV := .venv
 BIN := $(VENV)/bin
 COV_MIN ?= 85
 
-.PHONY: setup lint format typecheck test test-fast data backtests report facts verify \
+.PHONY: setup lint format typecheck test test-fast data backtests report reproduce verify \
         docker-build docker-up docker-down docker-smoke secret-scan clean
 
 setup:
@@ -39,8 +39,12 @@ backtests:
 report:
 	$(BIN)/python scripts/make_report.py
 
-facts:
-	$(BIN)/python scripts/extract_resume_facts.py
+# Rebuild every number in RESULTS.md and the README from cached data (no network),
+# on the Python version pinned in .python-version.
+reproduce:
+	$(BIN)/python scripts/check_python.py
+	$(BIN)/python scripts/run_reference_backtests.py
+	$(BIN)/python scripts/make_report.py
 
 verify: lint typecheck test
 

@@ -60,7 +60,7 @@ raises `LookAheadError`.
 ## 4. Data honesty
 
 * Adjusted prices (splits/dividends) for equities are a documented choice
-  (`YFinanceSource`, `docs/NSE_DATA.md`). Never mix adjusted and unadjusted series silently.
+  (`YFinanceSource`, `docs/DATA_AND_COSTS.md`). Never mix adjusted and unadjusted series silently.
 * Current-constituent universes carry survivorship bias. Any result on `NIFTY50` must say so.
 * Synthetic data is for tests/demos only and must contain `SYNTHETIC` in its name.
 

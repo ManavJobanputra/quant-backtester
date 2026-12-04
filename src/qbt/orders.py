@@ -85,6 +85,9 @@ class Order:
     reason: str = ""
     updated_at: pd.Timestamp | None = None
     history: list[tuple[pd.Timestamp, OrderStatus]] = field(default_factory=list)
+    #: Broker-initiated liquidation after a margin call: not subject to the participation
+    #: cap or the margin-room check (it only ever reduces exposure).
+    forced: bool = False
 
     @property
     def remaining(self) -> float:
@@ -117,6 +120,7 @@ class OrderManager:
         limit_price: float | None = None,
         stop_price: float | None = None,
         tif: TimeInForce = TimeInForce.DAY,
+        forced: bool = False,
     ) -> Order:
         if not quantity > 0:
             raise OrderError(f"quantity must be > 0, got {quantity}")
@@ -134,6 +138,7 @@ class OrderManager:
             limit_price=limit_price,
             stop_price=stop_price,
             tif=tif,
+            forced=forced,
         )
         order.history.append((ts, OrderStatus.NEW))
         self._orders[order.order_id] = order

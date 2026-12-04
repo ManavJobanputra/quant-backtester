@@ -30,3 +30,6 @@ reports/raw/
 .DS_Store
 .idea/
 .vscode/
+
+# local-only notes (not published)
+/private/

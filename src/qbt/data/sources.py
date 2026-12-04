@@ -140,6 +140,63 @@ class YFinanceSource:
         return out
 
 
+# --------------------------------------------------------------------------- FRED
+
+
+#: India 3-month interbank rate, monthly, percent per year (OECD Financial Market data,
+#: series IR3TIB, published on FRED). See docs/STATISTICS.md -> "Risk-free rate".
+FRED_INDIA_3M = "INDIR3TIB01STM"
+FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+
+
+def _default_http_get(url: str) -> bytes:
+    import urllib.request
+
+    req = urllib.request.Request(url, headers={"User-Agent": "qbt-research/0.1 (backtester)"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data: bytes = resp.read()
+    return data
+
+
+def parse_fred_csv(text: str) -> pd.Series:
+    """FRED ``fredgraph.csv`` (``observation_date,<ID>``) -> float series by date."""
+    import io
+
+    df = pd.read_csv(io.StringIO(text))
+    date_col = df.columns[0]
+    s = pd.to_numeric(df[df.columns[1]], errors="coerce")
+    s.index = pd.DatetimeIndex(pd.to_datetime(df[date_col]))
+    s.name = str(df.columns[1])
+    return s.dropna()
+
+
+class FredSource:
+    """Monthly series from FRED's public CSV endpoint (no API key), cached on disk."""
+
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        http_get: Callable[[str], bytes] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.cache_dir = Path(cache_dir) / "fred"
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._get = http_get or _default_http_get
+        self._sleep = sleep
+
+    def fetch(self, series: str, *, refresh: bool = False) -> pd.Series:
+        path = self.cache_dir / f"{series}.csv"
+        if refresh or not path.exists():
+            raw = retry(
+                lambda: self._get(FRED_CSV_URL.format(series=series)),
+                what=f"fred:{series}",
+                sleep=self._sleep,
+            )
+            path.write_bytes(raw)
+        return parse_fred_csv(path.read_text("utf-8"))
+
+
 # --------------------------------------------------------------------------- NSE F&O
 
 

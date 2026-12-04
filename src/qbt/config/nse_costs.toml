@@ -1,40 +1,166 @@
 # Indian (NSE) transaction-cost schedule used by qbt.execution.costs.IndianCostModel.
 #
-# !!! RATES CHANGE. These were compiled on 2026-12-04 and are approximations. !!!
-# Verify against the latest NSE circulars / your broker's charges page before
-# relying on any absolute cost number.
+# Every row is a dated schedule: the row in force on a fill's date applies. Each row records
+# where its numbers come from:
+#   source    - URL of the document the value was read from
+#   accessed  - date the source was read
+#   verified  - true  = read in a primary document (NSE / NSE Clearing circular quoting the
+#                       Finance Act or SEBI gazette, GST notification), or the broker's own
+#                       published tariff for brokerage;
+#               false = secondary source or assumption; `note` says what is missing.
 #
-# Sources consulted (2026-12-04):
-#   * Zerodha charges page            https://zerodha.com/charges
-#   * Zerodha Z-Connect "Update 01 Oct 2024" (futures STT 0.0125% -> 0.02%,
-#     futures exchange txn charge 0.00183% -> 0.00173%)
-#   * Union Budget 2026-27 coverage (Business Standard, 5paisa, 2026-02/03):
-#     futures STT 0.02% -> 0.05% and option-premium STT 0.1% -> 0.15%, effective 2026-04-01
-#   * Finance Act 2023: futures STT 0.01% -> 0.0125% from 2023-04-01
+# Audit of 2026-12-04 (details and the full source list: docs/DATA_AND_COSTS.md → "Costs").
+# NSE circulars live at https://nsearchives.nseindia.com/content/circulars/<ID>.pdf
 #
-# Known simplifications (also in docs/LIMITATIONS.md):
-#   * Rates before the earliest `effective_from` reuse the earliest schedule.
-#   * Stamp duty was state-specific before 2020-07-01; we use the uniform post-2020 rate.
-#   * Equity exchange txn charge 0.00297% from 2024-10-01 is NOT confirmed from a primary
-#     source (0.00322% before) - flagged as unverified.
-#   * Brokerage models a discount broker (Rs 0 delivery, min(Rs 20, 0.03%) per F&O order).
-#   * GST 18% applies to brokerage + exchange txn charges + SEBI fees.
+# Modelling choices:
+#   * Exchange transaction charges before 2024-10-01 were slab-based; retail brokers bill the
+#     top slab, which is what is used here.
+#   * Brokerage models a discount broker (Zerodha's published tariff).
+#   * Stamp duty before 2020-07-01 was set by each state; the uniform post-2020 rate is used
+#     for earlier dates (UNVERIFIED for those dates).
+#   * Not modelled: clearing charges, the NSE Investor Protection Fund (IPFT) contribution
+#     2023-04-01..2026-02-28 (not billed as a separate line by the broker), DP charges on
+#     delivery sells, and concessional exchange rates for non-NIFTY-100 stocks.
 #
-# All percentage rates are expressed as fractions of turnover (0.001 == 0.1%).
-# Sides: "buy", "sell" or "both".
+# Rates are fractions of turnover (0.001 == 0.1%). Sides: "buy", "sell" or "both".
 
-gst_rate = 0.18
-sebi_fee_rate = 0.000001          # Rs 10 per crore
+# ---------------------------------------------------------------- account-wide, dated
+
+[[gst]]   # service tax incl. cesses, then GST, on brokerage + exchange charges + SEBI fee
+effective_from = "2000-01-01"
+rate = 0.1236
+source = "https://taxguru.in/service-tax/service-tax-rate-increased-1236-14-subsuming-ec-shec-effective-01062015.html"
+accessed = "2026-12-04"
+verified = false
+note = "Service tax 12% + education cesses; CBIC notification not opened (secondary source)."
+
+[[gst]]
+effective_from = "2015-06-01"
+rate = 0.14
+source = "https://taxguru.in/service-tax/service-tax-rate-increased-1236-14-subsuming-ec-shec-effective-01062015.html"
+accessed = "2026-12-04"
+verified = false
+note = "Notification 14/2015-ST (secondary source)."
+
+[[gst]]
+effective_from = "2015-11-15"
+rate = 0.145
+source = "Notifications 21/2015-ST and 22/2015-ST (Swachh Bharat cess 0.5%)"
+accessed = "2026-12-04"
+verified = false
+note = "Seen only in secondary tax sites."
+
+[[gst]]
+effective_from = "2016-06-01"
+rate = 0.15
+source = "Finance Act 2016 s.161 (Krishi Kalyan cess 0.5%); Zerodha tariff snapshot 2016 shows 15%"
+accessed = "2026-12-04"
+verified = false
+note = "Secondary sources only."
+
+[[gst]]
+effective_from = "2017-07-01"
+rate = 0.18
+source = "https://gstcouncil.gov.in/sites/default/files/2024-02/11-rate_notification-cgst-01.04.2019.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "CGST Notification 11/2017-CT(Rate), heading 9971: 9% CGST + 9% SGST."
+
+[[sebi_fee]]
+effective_from = "2000-01-01"
+rate = 0.000002                   # Rs 20 per crore
+source = "https://nsearchives.nseindia.com/content/circulars/COMP26781.zip"
+accessed = "2026-12-04"
+verified = true
+note = "SEBI gazette LAD-NRO/GN/2014-15/03/1089 (2014-05-23); applies from 2014 (earlier dates reuse it)."
+
+[[sebi_fee]]
+effective_from = "2017-04-01"
+rate = 0.0000015                  # Rs 15 per crore
+source = "https://nsearchives.nseindia.com/content/circulars/FA34501.zip"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/34501 with SEBI gazette SEBI/LAD/NRO/GN/2016-17/037."
+
+[[sebi_fee]]
+effective_from = "2019-04-01"
+rate = 0.000001                   # Rs 10 per crore
+source = "https://nsearchives.nseindia.com/content/circulars/FA40632.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/40632 with SEBI gazette SEBI/LAD-NRO/GN/2019/03. The temporary 50% cut of Jun-2020..Mar-2021 is not modelled."
+
+# ---------------------------------------------------------------- equity delivery
 
 [[equity_delivery]]
 effective_from = "2000-01-01"
 brokerage_rate = 0.0
 brokerage_cap = 0.0
-stt_rate = 0.001                  # 0.1% both sides
+stt_rate = 0.001                  # 0.1% buyer and seller, unchanged over the whole period
 stt_side = "both"
-exchange_txn_rate = 0.0000322     # NSE 0.00322%
-stamp_rate = 0.00015              # 0.015% buy side
+exchange_txn_rate = 0.0000325     # NSE top slab Rs 3.25 per lakh
+stamp_rate = 0.00015
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA46730.pdf"
+accessed = "2026-12-04"
+verified = false
+note = "STT verified (NSE FATAX32385/56235/63809/73524). Exchange rate shown as 'existing' in NSE/FA/46730 (start date not found). Stamp duty state-specific before 2020-07-01 (UNVERIFIED). Zero delivery brokerage verified only from 2015-12-01; earlier dates are warm-up only."
+
+[[equity_delivery]]
+effective_from = "2020-07-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001
+stt_side = "both"
+exchange_txn_rate = 0.0000325
+stamp_rate = 0.00015              # 0.015% buyer, uniform Indian Stamp Act rate
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/CMPT43116.zip"
+accessed = "2026-12-04"
+verified = true
+note = "NSE Clearing NCL/CMPT/43116: Indian Stamp Act as amended by Finance Act 2019; effective 2020-07-01."
+
+[[equity_delivery]]
+effective_from = "2021-01-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001
+stt_side = "both"
+exchange_txn_rate = 0.0000345     # Rs 3.45 per lakh
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA46730.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/46730 (2020-12-18)."
+
+[[equity_delivery]]
+effective_from = "2023-04-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001
+stt_side = "both"
+exchange_txn_rate = 0.0000325     # Rs 3.25 per lakh
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA56129.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/56129 (2023-03-24)."
+
+[[equity_delivery]]
+effective_from = "2024-04-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001
+stt_side = "both"
+exchange_txn_rate = 0.0000322     # Rs 3.22 per lakh
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA61137.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/61137 (2024-03-14)."
 
 [[equity_delivery]]
 effective_from = "2024-10-01"
@@ -42,65 +168,231 @@ brokerage_rate = 0.0
 brokerage_cap = 0.0
 stt_rate = 0.001
 stt_side = "both"
-exchange_txn_rate = 0.0000297     # NSE 0.00297% (UNVERIFIED, see header)
+exchange_txn_rate = 0.0000297     # uniform Rs 2.97 per lakh (true-to-label)
 stamp_rate = 0.00015
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA64232.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/64232 (2024-09-27) following SEBI/HO/MRD/TPD-1/P/CIR/2024/92."
+
+[[equity_delivery]]
+effective_from = "2026-03-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.001
+stt_side = "both"
+exchange_txn_rate = 0.0000307     # Rs 306.99 + IPFT 0.01 per crore
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA73061.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/73061 (2026-02-27): IPFT contribution folded into the transaction charge."
+
+# ---------------------------------------------------------------- index futures
 
 [[index_futures]]
 effective_from = "2000-01-01"
-brokerage_rate = 0.0003           # 0.03% ...
-brokerage_cap = 20.0              # ... capped at Rs 20 per executed order
-stt_rate = 0.0001                 # 0.01% sell side
+brokerage_rate = 0.0001           # min(0.01%, Rs 20) per executed order
+brokerage_cap = 20.0
+stt_rate = 0.0001                 # 0.01% seller
 stt_side = "sell"
-exchange_txn_rate = 0.000019      # 0.0019%
-stamp_rate = 0.00002              # 0.002% buy side
+exchange_txn_rate = 0.000019      # Rs 1.90 per lakh (top slab)
+stamp_rate = 0.00002
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FATAX56235.pdf"
+accessed = "2026-12-04"
+verified = false
+note = "STT verified. Exchange rate 'existing' in NSE/FA/46730 (start date not found). Brokerage from archived Zerodha tariff pages 2018-2020 (secondary). Stamp duty state-specific before 2020-07-01 (UNVERIFIED)."
+
+[[index_futures]]
+effective_from = "2020-05-01"
+brokerage_rate = 0.0003           # min(0.03%, Rs 20) per executed order
+brokerage_cap = 20.0
+stt_rate = 0.0001
+stt_side = "sell"
+exchange_txn_rate = 0.000019
+stamp_rate = 0.00002
+stamp_side = "buy"
+source = "https://zerodha.com/charges/"
+accessed = "2026-12-04"
+verified = false
+note = "Change date bracketed by archived tariff snapshots (0.01% on 2020-04-01, 0.03% on 2020-05-13); exact date not found. The Rs 20 cap binds for every order in the reference runs."
+
+[[index_futures]]
+effective_from = "2020-07-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.0001
+stt_side = "sell"
+exchange_txn_rate = 0.000019
+stamp_rate = 0.00002              # 0.002% buyer
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/CMPT43116.zip"
+accessed = "2026-12-04"
+verified = true
+note = "Uniform stamp duty from 2020-07-01 (NCL/CMPT/43116)."
+
+[[index_futures]]
+effective_from = "2021-01-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.0001
+stt_side = "sell"
+exchange_txn_rate = 0.00002       # Rs 2.00 per lakh
+stamp_rate = 0.00002
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA46730.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/46730 (2020-12-18)."
 
 [[index_futures]]
 effective_from = "2023-04-01"
 brokerage_rate = 0.0003
 brokerage_cap = 20.0
-stt_rate = 0.000125               # 0.0125% sell side
+stt_rate = 0.000125               # 0.0125% seller (Finance Act 2023)
 stt_side = "sell"
-exchange_txn_rate = 0.0000183     # 0.00183%
+exchange_txn_rate = 0.000019      # Rs 1.90 per lakh
 stamp_rate = 0.00002
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FATAX56235.pdf ; https://nsearchives.nseindia.com/content/circulars/FA56129.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "STT: Finance Act 2023 (assent 2023-03-31). Exchange: NSE/FA/56129."
+
+[[index_futures]]
+effective_from = "2024-04-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.000125
+stt_side = "sell"
+exchange_txn_rate = 0.0000188     # Rs 1.88 per lakh
+stamp_rate = 0.00002
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA61137.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/61137 (2024-03-14)."
 
 [[index_futures]]
 effective_from = "2024-10-01"
 brokerage_rate = 0.0003
 brokerage_cap = 20.0
-stt_rate = 0.0002                 # 0.02% sell side
+stt_rate = 0.0002                 # 0.02% seller (Finance (No.2) Act 2024)
 stt_side = "sell"
-exchange_txn_rate = 0.0000173     # 0.00173%
+exchange_txn_rate = 0.0000173     # uniform Rs 1.73 per lakh
 stamp_rate = 0.00002
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FATAX63809.pdf ; https://nsearchives.nseindia.com/content/circulars/FA64232.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "STT: Finance (No.2) Act 2024 (assent 2024-08-16). Exchange: NSE/FA/64232."
+
+[[index_futures]]
+effective_from = "2026-03-01"
+brokerage_rate = 0.0003
+brokerage_cap = 20.0
+stt_rate = 0.0002
+stt_side = "sell"
+exchange_txn_rate = 0.0000183     # Rs 182.99 + IPFT 0.01 per crore
+stamp_rate = 0.00002
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA73061.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/73061 (2026-02-27)."
 
 [[index_futures]]
 effective_from = "2026-04-01"
 brokerage_rate = 0.0003
 brokerage_cap = 20.0
-stt_rate = 0.0005                 # 0.05% sell side (Budget 2026-27)
+stt_rate = 0.0005                 # 0.05% seller (Finance Act 2026)
 stt_side = "sell"
-exchange_txn_rate = 0.0000173
+exchange_txn_rate = 0.0000183
 stamp_rate = 0.00002
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FATAX73524.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE circular 02/2026 (2026-03-31): Finance Act 2026, assent 2026-03-30; trades from 2026-04-01."
 
-# Index cash (e.g. ^NSEI) is not directly tradable. Index instruments are costed
-# like an equity ETF bought on the exchange (the realistic way to hold the index):
-# STT on equity-oriented fund units is 0.001% on the sell side only. Stamp duty and
-# exchange charges are approximated with the equity-delivery values (UNVERIFIED for
-# ETFs specifically). Used only by index buy-and-hold benchmarks.
+# ---------------------------------------------------------------- index units (ETF)
+# Index cash (^NSEI) is not tradable; index benchmarks are costed like an index ETF bought on
+# the exchange for delivery: STT 0.001% on the sale of equity-oriented fund units (seller),
+# equity cash exchange charges, and the 0.015% delivery stamp duty (ETF units are "securities
+# other than debentures" - inference, no ETF-specific primary statement found).
 
 [[equity_etf]]
 effective_from = "2000-01-01"
 brokerage_rate = 0.0
 brokerage_cap = 0.0
-stt_rate = 0.00001                # 0.001% sell side
+stt_rate = 0.00001
+stt_side = "sell"
+exchange_txn_rate = 0.0000325
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FATAX63809.pdf"
+accessed = "2026-12-04"
+verified = false
+note = "STT entry 2A verified. Exchange start date not found; stamp duty state-specific before 2020-07-01."
+
+[[equity_etf]]
+effective_from = "2020-07-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001
+stt_side = "sell"
+exchange_txn_rate = 0.0000325
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/CMPT43116.zip"
+accessed = "2026-12-04"
+verified = false
+note = "Stamp rate for ETF units inferred (see header)."
+
+[[equity_etf]]
+effective_from = "2021-01-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001
+stt_side = "sell"
+exchange_txn_rate = 0.0000345
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA46730.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/46730."
+
+[[equity_etf]]
+effective_from = "2023-04-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001
+stt_side = "sell"
+exchange_txn_rate = 0.0000325
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA56129.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/56129."
+
+[[equity_etf]]
+effective_from = "2024-04-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001
 stt_side = "sell"
 exchange_txn_rate = 0.0000322
 stamp_rate = 0.00015
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA61137.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/61137."
 
 [[equity_etf]]
 effective_from = "2024-10-01"
@@ -111,3 +403,21 @@ stt_side = "sell"
 exchange_txn_rate = 0.0000297
 stamp_rate = 0.00015
 stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA64232.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/64232."
+
+[[equity_etf]]
+effective_from = "2026-03-01"
+brokerage_rate = 0.0
+brokerage_cap = 0.0
+stt_rate = 0.00001
+stt_side = "sell"
+exchange_txn_rate = 0.0000307
+stamp_rate = 0.00015
+stamp_side = "buy"
+source = "https://nsearchives.nseindia.com/content/circulars/FA73061.pdf"
+accessed = "2026-12-04"
+verified = true
+note = "NSE/FA/73061."
