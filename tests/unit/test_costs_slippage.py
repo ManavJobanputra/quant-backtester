@@ -1,5 +1,7 @@
 """Cost arithmetic against hand-computed values (rates from config/nse_costs.toml)."""
 
+import itertools
+
 import pandas as pd
 import pytest
 
@@ -35,9 +37,14 @@ def test_equity_delivery_sell_has_no_stamp() -> None:
 
 
 def test_equity_schedule_before_oct_2024_uses_old_exchange_rate() -> None:
-    c = M.cost("equity_delivery", Side.BUY, 100_000, pd.Timestamp("2023-06-01"))
+    # Rates corrected by the Dec-2026 audit: Rs 3.22/lakh applied from 2024-04-01
+    # (NSE/FA/61137), Rs 3.25/lakh from 2023-04-01 (NSE/FA/56129). The old test pinned
+    # 3.22 for 2023, which was wrong.
+    c = M.cost("equity_delivery", Side.BUY, 100_000, pd.Timestamp("2024-06-03"))
     assert c.exchange == pytest.approx(3.22)
     assert c.total == pytest.approx(100 + 3.22 + 0.1 + 15 + 0.18 * 3.32)
+    c = M.cost("equity_delivery", Side.BUY, 100_000, pd.Timestamp("2023-06-01"))
+    assert c.exchange == pytest.approx(3.25)
 
 
 def test_futures_sell_2025_brokerage_cap_and_stt() -> None:
@@ -60,9 +67,60 @@ def test_futures_stt_schedule_by_date(day: str, stt: float) -> None:
 
 
 def test_futures_buy_pays_stamp_not_stt() -> None:
+    # 2022: exchange Rs 2.00/lakh (NSE/FA/46730, from 2021-01-01; the old schedule had 1.90)
     c = M.cost("index_futures", Side.BUY, 2_000_000, pd.Timestamp("2022-01-03"))
     assert c.stt == 0 and c.stamp == pytest.approx(40.0)
-    assert c.total == pytest.approx(20 + 38 + 2 + 40 + 0.18 * (20 + 38 + 2))
+    assert c.exchange == pytest.approx(40.0)
+    assert c.total == pytest.approx(20 + 40 + 2 + 40 + 0.18 * (20 + 40 + 2))
+
+
+def test_pre_gst_service_tax_and_old_sebi_fee_hand_computed() -> None:
+    # 2016-08-01: service tax 15%, SEBI fee Rs 20/crore, exchange Rs 3.25/lakh
+    c = M.cost("equity_delivery", Side.SELL, 100_000, pd.Timestamp("2016-08-01"))
+    assert c.sebi == pytest.approx(0.2)
+    assert c.exchange == pytest.approx(3.25)
+    assert c.gst == pytest.approx(0.15 * (3.25 + 0.2))
+    # 2018-06-01: GST 18%, SEBI Rs 15/crore
+    c = M.cost("equity_delivery", Side.SELL, 100_000, pd.Timestamp("2018-06-01"))
+    assert c.sebi == pytest.approx(0.15) and c.gst == pytest.approx(0.18 * (3.25 + 0.15))
+
+
+def _rows():  # type: ignore[no-untyped-def]
+    for seg in M.segments:
+        sched = M.schedule(seg)
+        for prev, row in itertools.pairwise(sched):
+            yield seg, prev, row
+    for name in ("gst", "sebi_fee"):
+        sched = M.scalar_schedule(name)
+        for prev, row in itertools.pairwise(sched):
+            yield name, prev, row
+
+
+@pytest.mark.parametrize(
+    ("name", "prev", "row"),
+    list(_rows()),
+    ids=lambda x: x if isinstance(x, str) else str(x.effective_from.date()),
+)
+def test_every_rate_change_date_switches_exactly_on_its_effective_date(name, prev, row) -> None:  # type: ignore[no-untyped-def]
+    """One case per dated row in config/nse_costs.toml: the day before uses the previous
+    row, the effective date itself uses the new one, and every row names a source."""
+    day = row.effective_from
+    lookup = M.scalar_at if name in ("gst", "sebi_fee") else M.rates_at
+    assert lookup(name, day) == row
+    assert lookup(name, day - pd.Timedelta(days=1)) == prev
+    assert row.source and prev.source
+
+
+def test_cost_file_rows_all_record_provenance() -> None:
+    import tomllib
+    from importlib import resources
+
+    cfg = tomllib.loads(resources.files("qbt.config").joinpath("nse_costs.toml").read_text())
+    for key, rows in cfg.items():
+        for r in rows:
+            assert {"effective_from", "source", "accessed", "verified", "note"} <= set(r), key
+            if not r["verified"]:
+                assert r["note"], f"unverified {key} row {r['effective_from']} needs a note"
 
 
 def test_small_futures_order_brokerage_below_cap() -> None:

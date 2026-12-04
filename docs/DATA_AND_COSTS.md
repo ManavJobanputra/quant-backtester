@@ -75,3 +75,64 @@ from `^NSEI`. Yahoo's `^NSEI` lacks a few real sessions, so stocks show a small 
 * Index futures: shortable, margin 12% of notional (static assumption). Orders are rounded to
   the lot in force on the last fetched day (NIFTY 65, BANKNIFTY 30); the full history of lots
   observed in the UDiFF files is tabulated in RESULTS.md.
+
+## Costs
+
+`src/qbt/config/nse_costs.toml` is a dated schedule: the row in force on a fill's date applies.
+Every row records its `source` URL, the `accessed` date, a `verified` flag and a `note`. A test
+(`tests/unit/test_costs_slippage.py`) checks every change date: the day before uses the old row,
+the effective date uses the new one.
+
+Components charged on each fill:
+
+| Charge | Who pays | Basis |
+|---|---|---|
+| Brokerage | both | discount-broker tariff: ₹0 for equity delivery; min(rate, ₹20) per F&O order |
+| STT (Securities Transaction Tax) | per segment and side | % of turnover, set by the Finance Act |
+| Exchange transaction charge | both | % of turnover, set by NSE circulars |
+| SEBI turnover fee | both | ₹ per crore of turnover, SEBI gazette |
+| Stamp duty | buyer | % of turnover, Indian Stamp Act (uniform from 2020-07-01) |
+| Service tax / GST | both | % of (brokerage + exchange charge + SEBI fee) |
+
+### Audit (December 2026)
+
+The rates were re-checked against primary documents: NSE and NSE Clearing circulars (which quote
+the Finance Acts and SEBI gazettes with their assent dates), and the CGST rate notification. The
+Finance Act texts themselves were not reachable (`incometaxindia.gov.in` returned 403), so STT
+rests on NSE's circulars that reproduce the section 98 table. Values that changed in the audit:
+
+| Item | Old schedule | Audited | Source |
+|---|---|---|---|
+| Equity exchange charge 2021-01-01 → 2023-03-31 | 0.00322% | **0.00345%** | NSE/FA/46730 |
+| Equity exchange charge 2023-04-01 → 2024-03-31 | 0.00322% | **0.00325%** | NSE/FA/56129 |
+| Equity exchange charge from 2026-03-01 | 0.00297% | **0.00307%** (IPFT folded in) | NSE/FA/73061 |
+| Futures exchange charge 2021-01-01 → 2023-03-31 | 0.0019% | **0.0020%** | NSE/FA/46730 |
+| Futures exchange charge 2023-04-01 → 2024-03-31 | 0.00183% | **0.0019%** | NSE/FA/56129 |
+| Futures exchange charge 2024-04-01 → 2024-09-30 | 0.00183% | **0.00188%** | NSE/FA/61137 |
+| Futures exchange charge from 2026-03-01 | 0.00173% | **0.00183%** | NSE/FA/73061 |
+| SEBI fee before 2019-04-01 | ₹10/crore | **₹20/crore (to 2017-03-31), ₹15/crore** | NSE/FA/34501, NSE/FA/40632 |
+| Tax on charges before 2017-07-01 | 18% GST | **service tax 12.36% / 14% / 14.5% / 15%** | secondary (tax sites) |
+| Futures brokerage before 2020-05 | 0.03% (cap ₹20) | **0.01% (cap ₹20)** | archived broker tariff |
+
+Confirmed unchanged: equity delivery STT 0.1% both sides throughout; futures STT 0.01% →
+0.0125% (2023-04-01, Finance Act 2023) → 0.02% (2024-10-01, Finance (No.2) Act 2024) → 0.05%
+(2026-04-01, Finance Act 2026, NSE circular FATAX73524); ETF-unit sale STT 0.001% seller; uniform
+2024-10-01 exchange charges 0.00297% / 0.00173% (NSE/FA/64232; this was the figure previously
+flagged UNVERIFIED); stamp duty 0.015% delivery / 0.002% futures from 2020-07-01.
+
+Still unverified (rows have `verified = false` and say why):
+
+* **Stamp duty before 2020-07-01** was set by each state; the uniform rate is used.
+* **The start date of the pre-2021 exchange slabs** (₹3.25 and ₹1.90 per lakh) was not found; an
+  archived 2016 broker tariff shows the same figures.
+* **Service-tax rates before July 2017** come from secondary tax sites, not CBIC notifications.
+* **Futures brokerage change (0.01% → 0.03%)** is dated only by archived tariff snapshots
+  (between 2020-04-01 and 2020-05-13). The ₹20 cap binds for every order the reference runs
+  place, so the rate itself does not affect results.
+* **Zero delivery brokerage** is verified from 2015-12-01; earlier dates are warm-up only.
+* **Not modelled:** clearing charges, the NSE IPFT contribution 2023-04 to 2026-02 (not billed
+  as a separate line by the broker), DP charges on delivery sales, concessional exchange rates
+  for non-NIFTY-100 stocks, and the temporary 50% SEBI-fee cut (June 2020 to March 2021).
+
+Options STT (premium 0.05% → 0.0625% → 0.1% → 0.15%; exercise 0.125% → 0.15%) was checked for
+documentation only; options are not modelled.
